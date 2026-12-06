@@ -1,7 +1,7 @@
 const TMDB_BASE = 'https://api.themoviedb.org/3';
 
 function getToken() {
-  return process.env.TMDB_API_READ_ACCESS_TOKEN || process.env.TMDB_API_KEY || '';
+  return process.env.TMDB_API_READ_ACCESS_TOKEN || '';
 }
 
 module.exports = async (req, res) => {
