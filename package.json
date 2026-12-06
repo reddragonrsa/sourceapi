@@ -4,7 +4,9 @@
   "description": "DFS API serverless backend",
   "main": "index.js",
   "scripts": {
-    "test": "node --check api/index.js && node --check api/v1/modules.js"
+    "test": "node --check server.js && node --check api/index.js && node --check api/v1/modules.js && node --check api/v1/movies.js",
+    "start": "node server.js",
+    "dev": "node --watch server.js"
   },
   "keywords": [
     "dfs",
