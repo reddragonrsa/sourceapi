@@ -6,8 +6,8 @@ module.exports = async (req, res) => {
   }
 
   const rawUrl = req.query.url;
-  if (!rawUrl) {
-    return res.status(400).json({ success: false, error: "Missing required query parameter: url" });
+  if (!rawUrl || Array.isArray(rawUrl)) {
+    return res.status(400).json({ success: false, error: "Missing or invalid query parameter: url" });
   }
 
   let parsed;
@@ -17,15 +17,22 @@ module.exports = async (req, res) => {
     return res.status(400).json({ success: false, error: "Invalid URL" });
   }
 
-  if (!["http:", "https:"].includes(parsed.protocol) || !ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) {
-    return res.status(400).json({ success: false, error: "Unsupported URL. YouTube links only for this first module." });
+  const hostname = parsed.hostname.toLowerCase();
+  if (!["http:", "https:"].includes(parsed.protocol) || !ALLOWED_HOSTS.has(hostname)) {
+    return res.status(400).json({
+      success: false,
+      error: "Unsupported URL. YouTube links only for this first module."
+    });
   }
 
   let videoId = "";
-  if (parsed.hostname.toLowerCase() === "youtu.be") {
+  if (hostname === "youtu.be") {
     videoId = parsed.pathname.split("/").filter(Boolean)[0] || "";
   } else {
-    videoId = parsed.searchParams.get("v") || parsed.pathname.match(/\/(?:shorts|embed|live)\/([^/?]+)/)?.[1] || "";
+    videoId =
+      parsed.searchParams.get("v") ||
+      parsed.pathname.match(/\/(?:shorts|embed|live)\/([^/?]+)/)?.[1] ||
+      "";
   }
 
   if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
@@ -33,28 +40,43 @@ module.exports = async (req, res) => {
   }
 
   const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const fallbackThumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+  let meta = null;
+  let metadataError = null;
+
   try {
-    const response = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`);
-    if (!response.ok) {
-      return res.status(422).json({ success: false, error: "YouTube metadata is unavailable for this video" });
+    const response = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`,
+      { headers: { "User-Agent": "DFS-API/1.0" } }
+    );
+
+    if (response.ok) {
+      meta = await response.json();
+    } else {
+      metadataError = `YouTube metadata service returned HTTP ${response.status}`;
     }
-    const meta = await response.json();
-    return res.status(200).json({
-      success: true,
-      stage: "inspection",
-      platform: "youtube",
-      videoId,
-      title: meta.title,
-      uploader: meta.author_name,
-      uploaderUrl: meta.author_url,
-      thumbnail: meta.thumbnail_url,
-      canonicalUrl,
-      mediaDownload: {
-        available: false,
-        message: "Media extraction is not implemented yet."
-      }
-    });
   } catch {
-    return res.status(502).json({ success: false, error: "Could not reach YouTube metadata service" });
+    metadataError = "Could not reach YouTube metadata service";
   }
+
+  return res.status(200).json({
+    success: true,
+    stage: "inspection",
+    platform: "youtube",
+    videoId,
+    title: meta?.title || null,
+    uploader: meta?.author_name || null,
+    uploaderUrl: meta?.author_url || null,
+    thumbnail: meta?.thumbnail_url || fallbackThumbnail,
+    canonicalUrl,
+    metadata: {
+      available: Boolean(meta),
+      message: meta ? "YouTube metadata retrieved successfully." : metadataError
+    },
+    mediaDownload: {
+      available: false,
+      message: "Media extraction is not implemented yet. The Node.js downloader will handle this."
+    }
+  });
 };
