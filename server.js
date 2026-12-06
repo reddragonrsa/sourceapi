@@ -49,7 +49,7 @@ app.get('/api/v1/modules', (_req, res) => {
 });
 
 app.get('/api/v1/movies', async (req, res) => {
-  const token = process.env.TMDB_API_READ_ACCESS_TOKEN || process.env.TMDB_API_KEY;
+  const token = process.env.TMDB_API_READ_ACCESS_TOKEN;
   if (!token) {
     return res.status(503).json({
       success: false,
