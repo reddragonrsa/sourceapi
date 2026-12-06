@@ -9,7 +9,8 @@ module.exports = (req, res) => {
     status: 'online',
     message: 'DFS API backend is running',
     endpoints: {
-      modules: '/api/v1/modules'
+      modules: '/api/v1/modules',
+      movies: '/api/v1/movies'
     }
   });
 };
