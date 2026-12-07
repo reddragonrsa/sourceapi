@@ -82,6 +82,42 @@ $('login').addEventListener('submit', async event => {
   } catch (error) { setMessage('error', error.message); }
   finally { button.disabled = false; button.textContent = 'UNLOCK DASHBOARD'; }
 });
+$('showAddCustomer').addEventListener('click', () => {
+  $('addCustomerForm').classList.toggle('hide');
+  $('customerEmail').focus();
+});
+$('addCustomerForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  setMessage('createCustomerError', '');
+  $('newCustomerCode').classList.add('hide');
+  const button = $('addCustomerForm').querySelector('button[type="submit"]');
+  button.disabled = true;
+  button.textContent = 'CREATING…';
+  try {
+    const result = await api('/api/customers/create', {
+      method: 'POST',
+      body: JSON.stringify({ email: $('customerEmail').value })
+    });
+    $('issuedCode').textContent = result.loginCode;
+    $('newCustomerCode').classList.remove('hide');
+    $('customerEmail').value = '';
+    await showDashboard();
+    $('newCustomerCode').classList.remove('hide');
+  } catch (error) {
+    setMessage('createCustomerError', error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'CREATE CUSTOMER ACCOUNT';
+  }
+});
+$('copyCustomerCode').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('issuedCode').textContent);
+    setMessage('copyStatus', ' Copied!');
+  } catch {
+    setMessage('copyStatus', ' Select the code above and copy it manually.');
+  }
+});
 $('register').addEventListener('submit', async event => {
   event.preventDefault();
   setMessage('registerError', '');
