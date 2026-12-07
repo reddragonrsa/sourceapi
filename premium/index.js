@@ -269,7 +269,7 @@ async function oauthCallback(provider, req, res) {
     if (customer.status !== 'active') return res.redirect('/premium/?oauth=revoked');
     role = 'customer';
   }
-  res.setHeader('Set-Cookie', COOKIE + '=' + encodeURIComponent(sessionToken(email, role)) + '; ' + cookieFlags(req, 28800));
+  res.setHeader('Set-Cookie', [...clearCookies, COOKIE + '=' + encodeURIComponent(sessionToken(email, role)) + '; ' + cookieFlags(req, 28800)]);
   return res.redirect('/premium/?oauth=success');
 }
 
