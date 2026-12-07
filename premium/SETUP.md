@@ -16,6 +16,26 @@ Example format only (replace with the approved owner addresses):
 PREMIUM_OWNER_EMAILS=owner1@example.com,owner2@example.com
 ```
 
+## Google and GitHub sign-in
+
+Create OAuth applications with these exact callback URLs:
+
+- Google: `https://backend.reddragonrsa.com/premium/auth/google/callback`
+- GitHub: `https://backend.reddragonrsa.com/premium/auth/github/callback`
+
+Set these variables in the Pterodactyl backend environment. Keep all client secrets private:
+
+- `GOOGLE_CLIENT_ID`
+- `GOOGLE_CLIENT_SECRET`
+- `GOOGLE_CALLBACK_URL`
+- `GITHUB_CLIENT_ID`
+- `GITHUB_CLIENT_SECRET`
+- `GITHUB_CALLBACK_URL`
+
+The callback URL values must exactly match the URLs registered in each provider console. Google requests OpenID Connect email/profile scopes and requires `email_verified=true`. GitHub requests `read:user user:email` and uses the primary verified email returned by GitHub.
+
+A verified email matching `PREMIUM_OWNER_EMAILS` receives Owner + Premium. A different email is added as a pending Premium customer and must be approved by an owner before dashboard access. An existing active customer can sign in with a verified matching email. OAuth does not promote customers to owner.
+
 ## Customer accounts
 
 Customers register at `/premium` with an email and their own password (minimum 10 characters). Registration is pending until an owner approves it from the owner dashboard. Approved customers receive **Premium only**. Owners can revoke customer access from the same screen.
