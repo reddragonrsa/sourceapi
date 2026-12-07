@@ -115,6 +115,173 @@ function configured(res) {
 router.get('/app.js', (_req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'app.js')));
 router.get('/', (_req, res) => res.type('html').send(PAGE));
 
+
+function oauthCookie(name, value, req, maxAge) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const secure = req.secure || proto === 'https';
+  return name + '=' + encodeURIComponent(value) + '; Path=/premium; HttpOnly; SameSite=Lax; Max-Age=' + maxAge + (secure ? '; Secure' : '');
+}
+function oauthConfig(provider) {
+  const prefix = provider.toUpperCase();
+  return {
+    clientId: process.env[prefix + '_CLIENT_ID'],
+    clientSecret: process.env[prefix + '_CLIENT_SECRET'],
+    callbackUrl: process.env[prefix + '_CALLBACK_URL'] ||
+      ('https://backend.reddragonrsa.com/premium/auth/' + provider + '/callback')
+  };
+}
+function oauthStart(provider, req, res) {
+  const config = oauthConfig(provider);
+  if (!config.clientId || !config.clientSecret) {
+    return res.redirect('/premium/?oauth=' + provider + '-not-configured');
+  }
+  const state = crypto.randomBytes(32).toString('base64url');
+  const cookiesToSet = [oauthCookie('rd_oauth_state', state, req, 600)];
+  let url;
+  if (provider === 'google') {
+    const verifier = crypto.randomBytes(48).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    cookiesToSet.push(oauthCookie('rd_oauth_verifier', verifier, req, 600));
+    url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    url.search = new URLSearchParams({
+      client_id: config.clientId,
+      redirect_uri: config.callbackUrl,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      code_challenge: challenge,
+      code_challenge_method: 'S256'
+    }).toString();
+  } else {
+    url = new URL('https://github.com/login/oauth/authorize');
+    url.search = new URLSearchParams({
+      client_id: config.clientId,
+      redirect_uri: config.callbackUrl,
+      scope: 'read:user user:email',
+      state
+    }).toString();
+  }
+  res.setHeader('Set-Cookie', cookiesToSet);
+  return res.redirect(url.toString());
+}
+async function oauthCallback(provider, req, res) {
+  const config = oauthConfig(provider);
+  const jar = cookies(req.headers.cookie);
+  const clearCookies = [
+    oauthCookie('rd_oauth_state', '', req, 0),
+    oauthCookie('rd_oauth_verifier', '', req, 0)
+  ];
+  res.setHeader('Set-Cookie', clearCookies);
+  const state = String(req.query.state || '');
+  if (!state || !jar.rd_oauth_state || !safeEqual(state, jar.rd_oauth_state)) {
+    return res.redirect('/premium/?oauth=oauth-state-invalid');
+  }
+  if (!config.clientId || !config.clientSecret || !process.env.PREMIUM_SESSION_SECRET ||
+      String(process.env.PREMIUM_SESSION_SECRET).length < 32 || ownerEmails().length === 0) {
+    return res.redirect('/premium/?oauth=oauth-not-configured');
+  }
+  if (req.query.error) return res.redirect('/premium/?oauth=oauth-failed');
+  const code = String(req.query.code || '');
+  if (!code) return res.redirect('/premium/?oauth=oauth-failed');
+
+  let email = '';
+  if (provider === 'google') {
+    const body = new URLSearchParams({
+      code,
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+      redirect_uri: config.callbackUrl,
+      grant_type: 'authorization_code',
+      code_verifier: jar.rd_oauth_verifier || ''
+    });
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body
+    });
+    const tokenData = await tokenResponse.json();
+    if (!tokenResponse.ok || !tokenData.access_token) throw new Error('Google token exchange failed');
+    const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: 'Bearer ' + tokenData.access_token }
+    });
+    const profile = await profileResponse.json();
+    if (!profileResponse.ok || profile.email_verified !== true) {
+      return res.redirect('/premium/?oauth=oauth-email-unverified');
+    }
+    email = String(profile.email || '').trim().toLowerCase();
+  } else {
+    const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'RedDragon-Premium'
+      },
+      body: JSON.stringify({
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+        code,
+        redirect_uri: config.callbackUrl
+      })
+    });
+    const tokenData = await tokenResponse.json();
+    if (!tokenResponse.ok || !tokenData.access_token) throw new Error('GitHub token exchange failed');
+    const emailResponse = await fetch('https://api.github.com/user/emails', {
+      headers: {
+        Authorization: 'Bearer ' + tokenData.access_token,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'RedDragon-Premium'
+      }
+    });
+    const emails = await emailResponse.json();
+    if (!emailResponse.ok || !Array.isArray(emails)) throw new Error('GitHub email lookup failed');
+    const primary = emails.find(item => item.primary === true && item.verified === true);
+    if (!primary) return res.redirect('/premium/?oauth=oauth-email-unverified');
+    email = String(primary.email || '').trim().toLowerCase();
+  }
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.redirect('/premium/?oauth=oauth-email-unverified');
+  }
+  let role = '';
+  if (ownerEmails().includes(email)) {
+    role = 'owner';
+  } else {
+    const customers = readCustomers();
+    let customer = customers.find(item => item.email === email);
+    if (!customer) {
+      customer = {
+        email,
+        passwordHash: '',
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+        accessMethod: 'oauth',
+        authProviders: [provider]
+      };
+      customers.push(customer);
+      writeCustomers(customers);
+      return res.redirect('/premium/?oauth=pending');
+    }
+    customer.authProviders = Array.from(new Set([...(customer.authProviders || []), provider]));
+    writeCustomers(customers);
+    if (customer.status === 'pending') return res.redirect('/premium/?oauth=pending');
+    if (customer.status !== 'active') return res.redirect('/premium/?oauth=revoked');
+    role = 'customer';
+  }
+  res.setHeader('Set-Cookie', COOKIE + '=' + encodeURIComponent(sessionToken(email, role)) + '; ' + cookieFlags(req, 28800));
+  return res.redirect('/premium/?oauth=success');
+}
+
+router.get('/auth/google', (req, res) => oauthStart('google', req, res));
+router.get('/auth/github', (req, res) => oauthStart('github', req, res));
+router.get('/auth/google/callback', (req, res, next) => {
+  oauthCallback('google', req, res).catch(next);
+});
+router.get('/auth/github/callback', (req, res, next) => {
+  oauthCallback('github', req, res).catch(next);
+});
+
 router.post('/api/register', async (req, res) => {
   if (!configured(res)) return;
   const email = String(req.body && req.body.email || '').trim().toLowerCase();
