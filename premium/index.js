@@ -193,7 +193,7 @@ router.get('/api/dashboard', requireLogin, (req, res) => {
 });
 router.post('/api/customers/create', requireOwner, (req, res) => {
   const email = String(req.body && req.body.email || '').trim().toLowerCase();
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ success: false, error: 'Enter a valid customer email address.' });
   }
   if (ownerEmails().includes(email)) {
