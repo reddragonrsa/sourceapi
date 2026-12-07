@@ -1,28 +1,48 @@
-# RedDragon Premium backend module
+# RedDragon Premium access
 
-This private dashboard is mounted on the Node.js backend at /premium. It does not alter the public Vercel frontend.
+The private dashboard is mounted at `/premium` on the existing Express backend. Keep backend port **6988** unchanged.
 
-## Mount in the existing server.js
-Add with the other requires:
-```js
-const premiumRouter = require('./premium');
-```
-Add before the generic 404 handler:
-```js
-app.use('/premium', premiumRouter);
-```
-Keep PORT at 6988 and preserve all existing YouTube/APK/movie routes.
+## Required Pterodactyl environment variables
 
-## Environment
-Set PREMIUM_USERNAME, PREMIUM_PASSWORD_HASH, and PREMIUM_SESSION_SECRET (at least 32 random characters) in the backend host environment. Generate the password hash locally with:
-```bash
-node premium/create-password-hash.js
-```
-The script prints a salt:hash value for PREMIUM_PASSWORD_HASH. Never commit credentials or paste them into HTML/JS.
+- `PREMIUM_OWNER_EMAILS`: comma-separated allowlist of the four owner email addresses. Only these accounts receive **Premium+Owner**.
+- `PREMIUM_SESSION_SECRET`: cryptographically random secret of at least 32 characters.
+- `RESEND_API_KEY`: Resend API key with sending permission.
+- `PREMIUM_EMAIL_FROM`: sender identity on a verified Resend domain, e.g. `RedDragon RSA <login@your-verified-domain>`.
 
-Existing service credentials remain server-side. The dashboard returns only configured/not-configured status, never secret values.
+Keep all secrets out of GitHub and frontend files.
 
-## Current scope
-Implemented: lamp pull switch, dragon 3-tap + guardians 2-tap sequence, login UI, scrypt password verification, signed HttpOnly SameSite=Strict session cookie, login throttling, session check, logout, and authenticated dashboard status API.
-Not yet connected: actual Premium movie/YouTube operations, API-key create/update/revoke controls, and privileged service start/stop actions. Those must be wired to the real backend modules before being represented as operational.
-Use HTTPS before entering real credentials. Do not expose the login over plain public HTTP.
+## Passwordless email sign-in
+
+The login page offers **Continue with Email**, Google, and GitHub. Email sign-in sends a six-digit one-time code using Resend. Codes expire after 10 minutes, are stored only as HMAC digests in process memory, and allow at most five verification attempts. Requests are throttled. No RedDragon password is needed.
+
+An email matching the owner allowlist receives Premium+Owner after successful code verification. A new non-owner email becomes a pending Premium customer after verification. Owners approve pending registrations. Active customers sign in with a fresh email code; revoked accounts are denied.
+
+Email challenges are held in memory, so restarting the backend invalidates outstanding codes. Customer records persist in `premium/data/customers.json`.
+
+## Resend setup
+
+1. Create a Resend account and verify a sending domain.
+2. Create a restricted sending API key.
+3. Add `RESEND_API_KEY` and `PREMIUM_EMAIL_FROM` to the Pterodactyl environment.
+4. Never paste the API key into chat or commit it.
+
+Official guide: https://resend.com/nodejs/
+
+## Google and GitHub sign-in
+
+Register these exact callback URLs:
+
+- Google: `https://backend.reddragonrsa.com/premium/auth/google/callback`
+- GitHub: `https://backend.reddragonrsa.com/premium/auth/github/callback`
+
+Configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_CALLBACK_URL` in Pterodactyl. Google requires a verified email; GitHub uses the primary verified email.
+
+## Customer management
+
+Owners can approve or revoke customers in the dashboard. Owners can also create an active Premium customer account; that customer signs in using a code sent to their email. Customers never receive owner controls.
+
+Customer data is stored in `premium/data/customers.json`, excluded from Git. Use persistent writable storage on the backend host.
+
+## Deployment and security
+
+Use HTTPS. Owner role is derived only from the server-side email allowlist. OTP digests and session cookies are protected server-side. Keep port **6988**, the existing Express mount, and unrelated API routes unchanged. This branch still requires syntax checks, runtime testing, and Pterodactyl environment configuration before deployment.
