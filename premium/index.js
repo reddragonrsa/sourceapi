@@ -104,12 +104,33 @@ function requireOwner(req, res, next) {
   });
 }
 function configured(res) {
-  if (ownerEmails().length === 0 || !process.env.PREMIUM_PASSWORD_HASH ||
-      String(process.env.PREMIUM_SESSION_SECRET || '').length < 32) {
-    res.status(503).json({ success: false, error: 'Premium access is not configured. Ask the owner to check the server environment.' });
+  if (ownerEmails().length === 0 ||
+      String(process.env.PREMIUM_SESSION_SECRET || '').length < 32 ||
+      !process.env.RESEND_API_KEY || !process.env.PREMIUM_EMAIL_FROM) {
+    res.status(503).json({ success: false, error: 'Email sign-in is not configured. Ask the owner to check the server environment.' });
     return false;
   }
   return true;
+}
+const emailChallenges = new Map();
+const emailRequestLimits = new Map();
+function otpDigest(email, code) {
+  return crypto.createHmac('sha256', process.env.PREMIUM_SESSION_SECRET)
+    .update(email + ':' + code).digest('hex');
+}
+async function sendLoginCode(email, code) {
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from: process.env.PREMIUM_EMAIL_FROM,
+      to: [email],
+      subject: 'Your RedDragon RSA sign-in code',
+      text: 'Your RedDragon RSA verification code is ' + code + '. It expires in 10 minutes. If you did not request it, ignore this email.',
+      html: '<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;padding:28px;background:#071018;color:#efffff;border-radius:16px"><h2 style="color:#58e5e8">RedDragon RSA</h2><p>Your sign-in verification code is:</p><div style="font-size:34px;font-weight:800;letter-spacing:9px;color:#b8ff66;padding:16px 0">' + code + '</div><p>This code expires in 10 minutes. If you did not request it, ignore this email.</p></div>'
+    })
+  });
+  if (!response.ok) throw new Error('Resend email delivery failed');
 }
 
 router.get('/app.js', (_req, res) => res.type('application/javascript').sendFile(path.join(__dirname, 'app.js')));
@@ -282,51 +303,66 @@ router.get('/auth/github/callback', (req, res, next) => {
   oauthCallback('github', req, res).catch(next);
 });
 
-router.post('/api/register', async (req, res) => {
+router.post('/api/email/request-code', async (req, res) => {
   if (!configured(res)) return;
   const email = String(req.body && req.body.email || '').trim().toLowerCase();
-  const password = String(req.body && req.body.password || '');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ success: false, error: 'Enter a valid email address.' });
-  if (ownerEmails().includes(email)) return res.status(409).json({ success: false, error: 'This email is an owner account. Please sign in.' });
-  if (password.length < 10) return res.status(400).json({ success: false, error: 'Customer passwords must be at least 10 characters.' });
-  const customers = readCustomers();
-  if (customers.some(c => c.email === email)) return res.status(409).json({ success: false, error: 'This email already has a registration. Try signing in or contact the owner.' });
-  customers.push({ email, passwordHash: hashPassword(password), status: 'pending', createdAt: new Date().toISOString() });
-  writeCustomers(customers);
-  return res.status(202).json({ success: true, pending: true, message: 'Registration received. Your account needs owner approval before Premium access is enabled.' });
+  const now = Date.now();
+  const last = emailRequestLimits.get(email);
+  if (last && now - last < 60000) return res.status(429).json({ success: false, error: 'Please wait one minute before requesting another code.' });
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const ipKey = 'ip:' + ip;
+  const ipLimit = emailRequestLimits.get(ipKey) || { count: 0, start: now };
+  if (now - ipLimit.start > 900000) { ipLimit.count = 0; ipLimit.start = now; }
+  if (ipLimit.count >= 10) return res.status(429).json({ success: false, error: 'Too many code requests. Try again later.' });
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  try {
+    await sendLoginCode(email, code);
+    emailChallenges.set(email, { digest: otpDigest(email, code), expiresAt: now + 600000, attempts: 0 });
+    emailRequestLimits.set(email, now);
+    ipLimit.count += 1;
+    emailRequestLimits.set(ipKey, ipLimit);
+    return res.json({ success: true, message: 'A sign-in code has been sent if this address is eligible. Check your inbox.' });
+  } catch {
+    return res.status(502).json({ success: false, error: 'We could not send your code right now. Please try again later.' });
+  }
 });
 
-router.post('/api/login', async (req, res) => {
-  const now = Date.now();
-  const ip = req.ip || req.socket.remoteAddress || 'unknown';
-  let attempt = attempts.get(ip) || { count: 0, until: now + 900000 };
-  if (attempt.until < now) attempt = { count: 0, until: now + 900000 };
-  if (attempt.count >= 8) return res.status(429).json({ success: false, error: 'Too many attempts. Try again in 15 minutes.' });
+router.post('/api/email/verify-code', (req, res) => {
   if (!configured(res)) return;
   const email = String(req.body && req.body.email || '').trim().toLowerCase();
-  const password = String(req.body && req.body.password || '');
-  let role = '';
-  let valid = false;
+  const code = String(req.body && req.body.code || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ success: false, error: 'Enter your email address and the 6-digit code.' });
+  }
+  const challenge = emailChallenges.get(email);
+  if (!challenge || challenge.expiresAt <= Date.now()) {
+    emailChallenges.delete(email);
+    return res.status(401).json({ success: false, error: 'That code has expired. Request a new one.' });
+  }
+  challenge.attempts += 1;
+  if (challenge.attempts > 5) {
+    emailChallenges.delete(email);
+    return res.status(429).json({ success: false, error: 'Too many incorrect attempts. Request a new code.' });
+  }
+  if (!safeEqual(challenge.digest, otpDigest(email, code))) return res.status(401).json({ success: false, error: 'The verification code is incorrect.' });
+  emailChallenges.delete(email);
   if (ownerEmails().includes(email)) {
-    role = 'owner';
-    valid = await verifyPassword(password, process.env.PREMIUM_PASSWORD_HASH);
-  } else {
-    const customer = readCustomers().find(c => c.email === email);
-    if (customer && customer.status === 'active') {
-      role = 'customer';
-      valid = await verifyPassword(password, customer.passwordHash);
-    } else if (customer && customer.status === 'pending') {
-      return res.status(403).json({ success: false, error: 'Your registration is waiting for owner approval.' });
-    }
+    res.setHeader('Set-Cookie', COOKIE + '=' + encodeURIComponent(sessionToken(email, 'owner')) + '; ' + cookieFlags(req, 28800));
+    return res.json({ success: true, email, role: 'owner' });
   }
-  if (!valid) {
-    attempt.count += 1;
-    attempts.set(ip, attempt);
-    return res.status(401).json({ success: false, error: 'Email or password is incorrect, or this account is not approved.' });
+  const customers = readCustomers();
+  let customer = customers.find(item => item.email === email);
+  if (!customer) {
+    customer = { email, passwordHash: '', status: 'pending', createdAt: new Date().toISOString(), accessMethod: 'email-otp' };
+    customers.push(customer);
+    writeCustomers(customers);
+    return res.status(202).json({ success: true, pending: true, message: 'Your email is verified. Your Premium registration is waiting for owner approval.' });
   }
-  attempts.delete(ip);
-  res.setHeader('Set-Cookie', COOKIE + '=' + encodeURIComponent(sessionToken(email, role)) + '; ' + cookieFlags(req, 28800));
-  return res.json({ success: true, email, role });
+  if (customer.status === 'pending') return res.status(202).json({ success: true, pending: true, message: 'Your Premium registration is waiting for owner approval.' });
+  if (customer.status !== 'active') return res.status(403).json({ success: false, error: 'This customer account has been revoked. Contact the owner.' });
+  res.setHeader('Set-Cookie', COOKIE + '=' + encodeURIComponent(sessionToken(email, 'customer')) + '; ' + cookieFlags(req, 28800));
+  return res.json({ success: true, email, role: 'customer' });
 });
 
 router.get('/api/session', (req, res) => {
@@ -360,33 +396,13 @@ router.get('/api/dashboard', requireLogin, (req, res) => {
 });
 router.post('/api/customers/create', requireOwner, (req, res) => {
   const email = String(req.body && req.body.email || '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return res.status(400).json({ success: false, error: 'Enter a valid customer email address.' });
-  }
-  if (ownerEmails().includes(email)) {
-    return res.status(409).json({ success: false, error: 'That email is reserved for an owner account.' });
-  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ success: false, error: 'Enter a valid customer email address.' });
+  if (ownerEmails().includes(email)) return res.status(409).json({ success: false, error: 'That email is reserved for an owner account.' });
   const customers = readCustomers();
-  if (customers.some(c => c.email === email)) {
-    return res.status(409).json({ success: false, error: 'This email already has a customer account or registration. Revoke/remove the existing record before creating another.' });
-  }
-  const loginCode = 'RD-' + crypto.randomBytes(12).toString('base64url');
-  customers.push({
-    email,
-    passwordHash: hashPassword(loginCode),
-    status: 'active',
-    createdAt: new Date().toISOString(),
-    createdBy: req.premiumUser.email,
-    accessMethod: 'owner-issued-code'
-  });
+  if (customers.some(c => c.email === email)) return res.status(409).json({ success: false, error: 'This email already has a customer account or registration.' });
+  customers.push({ email, passwordHash: '', status: 'active', createdAt: new Date().toISOString(), createdBy: req.premiumUser.email, accessMethod: 'email-otp' });
   writeCustomers(customers);
-  return res.status(201).json({
-    success: true,
-    email,
-    role: 'customer',
-    loginCode,
-    message: 'Customer account created. Copy this code now; it will not be shown again.'
-  });
+  return res.status(201).json({ success: true, email, role: 'customer', message: 'Premium customer created. They can sign in using a code sent to their email.' });
 });
 
 router.post('/api/customers/approve', requireOwner, (req, res) => {
