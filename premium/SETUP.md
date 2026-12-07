@@ -20,6 +20,8 @@ PREMIUM_OWNER_EMAILS=owner1@example.com,owner2@example.com
 
 Customers register at `/premium` with an email and their own password (minimum 10 characters). Registration is pending until an owner approves it from the owner dashboard. Approved customers receive **Premium only**. Owners can revoke customer access from the same screen.
 
+Owners can also use **Add Customer** in the owner dashboard to create an active customer account directly. The server generates a unique login code, stores only its scrypt hash, and returns the plaintext code once for the owner to copy and send to that customer. The code is the customer's password for email login; if lost, revoke the account and create a replacement after removing the old record.
+
 The customer account store is created at `premium/data/customers.json` and is excluded from Git. Back up this file securely. The backend host must have persistent writable storage; ephemeral serverless filesystems are not suitable for this file-based account store.
 
 **Email verification:** registration currently does not send a verification email. Before approving a registration, the owner must independently confirm that the person controls that email address.
