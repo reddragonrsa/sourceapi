@@ -11,6 +11,22 @@ async function api(path, options = {}) {
   return data;
 }
 function setMessage(id, message) { const el = $(id); if (el) el.textContent = message || ''; }
+const oauthResult = new URLSearchParams(window.location.search).get('oauth');
+if (oauthResult) {
+  const oauthMessages = {
+    success: 'Signed in successfully. Opening your dashboard…',
+    pending: 'Your Premium registration is pending owner approval.',
+    revoked: 'This customer account has been revoked. Contact the owner.',
+    'google-not-configured': 'Google sign-in is not configured on the backend yet.',
+    'github-not-configured': 'GitHub sign-in is not configured on the backend yet.',
+    'oauth-not-configured': 'Social sign-in is not configured on the backend yet.',
+    'oauth-failed': 'Social sign-in failed. Please try again.',
+    'oauth-email-unverified': 'The provider did not return a verified email address.',
+    'oauth-state-invalid': 'The sign-in request expired or could not be verified. Please try again.'
+  };
+  setMessage('oauthMessage', oauthMessages[oauthResult] || 'Social sign-in could not be completed.');
+  if (window.history && window.history.replaceState) window.history.replaceState(null, '', window.location.pathname);
+}
 function showAuth() {
   $('auth').classList.remove('hide');
   $('dashboard').classList.remove('show');
