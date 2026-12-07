@@ -1,28 +1,53 @@
-# RedDragon Premium backend module
+# RedDragon Premium access
 
-This private dashboard is mounted on the Node.js backend at /premium. It does not alter the public Vercel frontend.
+The private dashboard is mounted at `/premium` on the existing Express backend. Keep the backend port at **6988**.
 
-## Mount in the existing server.js
-Add with the other requires:
+## Server environment
+
+Set these variables in the backend host environment. Do not commit them to GitHub or place them in HTML/JavaScript.
+
+- `PREMIUM_OWNER_EMAILS`: comma-separated list of the four owner email addresses. These accounts receive **Premium+Owner**.
+- `PREMIUM_PASSWORD_HASH`: shared owner password hash, generated locally with `node premium/create-password-hash.js`. All owner emails use this owner password.
+- `PREMIUM_SESSION_SECRET`: random secret of at least 32 characters.
+- Existing service credentials such as `TMDB_API_READ_ACCESS_TOKEN` remain server-side.
+
+Example format only (replace with the approved owner addresses):
+```env
+PREMIUM_OWNER_EMAILS=owner1@example.com,owner2@example.com
+```
+
+## Customer accounts
+
+Customers register at `/premium` with an email and their own password (minimum 10 characters). Registration is pending until an owner approves it from the owner dashboard. Approved customers receive **Premium only**. Owners can revoke customer access from the same screen.
+
+The customer account store is created at `premium/data/customers.json` and is excluded from Git. Back up this file securely. The backend host must have persistent writable storage; ephemeral serverless filesystems are not suitable for this file-based account store.
+
+**Email verification:** registration currently does not send a verification email. Before approving a registration, the owner must independently confirm that the person controls that email address.
+
+## Security
+
+- Owner role is derived from the server-side `PREMIUM_OWNER_EMAILS` allowlist.
+- Owner approval/revocation endpoints require a signed owner session.
+- Customers cannot call owner-management endpoints.
+- Passwords are stored as scrypt hashes. Session cookies are HttpOnly and SameSite=Strict.
+- Use HTTPS in production. Never expose passwords, hashes, session secrets, or provider keys in frontend files.
+
+## Existing server mount
+
+With the other imports in `server.js`:
 ```js
 const premiumRouter = require('./premium');
 ```
-Add before the generic 404 handler:
+
+Before the generic 404 handler:
 ```js
 app.use('/premium', premiumRouter);
 ```
-Keep PORT at 6988 and preserve all existing YouTube/APK/movie routes.
 
-## Environment
-Set PREMIUM_USERNAME, PREMIUM_PASSWORD_HASH, and PREMIUM_SESSION_SECRET (at least 32 random characters) in the backend host environment. Generate the password hash locally with:
-```bash
-node premium/create-password-hash.js
-```
-The script prints a salt:hash value for PREMIUM_PASSWORD_HASH. Never commit credentials or paste them into HTML/JS.
-
-Existing service credentials remain server-side. The dashboard returns only configured/not-configured status, never secret values.
+Keep port **6988** and the existing API routes unchanged.
 
 ## Current scope
-Implemented: lamp pull switch, dragon 3-tap + guardians 2-tap sequence, login UI, scrypt password verification, signed HttpOnly SameSite=Strict session cookie, login throttling, session check, logout, and authenticated dashboard status API.
-Not yet connected: actual Premium movie/YouTube operations, API-key create/update/revoke controls, and privileged service start/stop actions. Those must be wired to the real backend modules before being represented as operational.
-Use HTTPS before entering real credentials. Do not expose the login over plain public HTTP.
+
+Implemented: existing lamp/dragon/guardians animation, email login, customer registration, owner approval and revocation, role-specific dashboard display, signed sessions, and service configuration status.
+
+Not yet implemented: email verification, actual movie/YouTube premium operations, API-key editing, or live start/stop service controls. These must be connected to real backend services before being advertised as operational.
