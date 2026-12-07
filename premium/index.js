@@ -191,6 +191,37 @@ router.get('/api/dashboard', requireLogin, (req, res) => {
   }
   res.json(result);
 });
+router.post('/api/customers/create', requireOwner, (req, res) => {
+  const email = String(req.body && req.body.email || '').trim().toLowerCase();
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+    return res.status(400).json({ success: false, error: 'Enter a valid customer email address.' });
+  }
+  if (ownerEmails().includes(email)) {
+    return res.status(409).json({ success: false, error: 'That email is reserved for an owner account.' });
+  }
+  const customers = readCustomers();
+  if (customers.some(c => c.email === email)) {
+    return res.status(409).json({ success: false, error: 'This email already has a customer account or registration. Revoke/remove the existing record before creating another.' });
+  }
+  const loginCode = 'RD-' + crypto.randomBytes(12).toString('base64url');
+  customers.push({
+    email,
+    passwordHash: hashPassword(loginCode),
+    status: 'active',
+    createdAt: new Date().toISOString(),
+    createdBy: req.premiumUser.email,
+    accessMethod: 'owner-issued-code'
+  });
+  writeCustomers(customers);
+  return res.status(201).json({
+    success: true,
+    email,
+    role: 'customer',
+    loginCode,
+    message: 'Customer account created. Copy this code now; it will not be shown again.'
+  });
+});
+
 router.post('/api/customers/approve', requireOwner, (req, res) => {
   const email = String(req.body && req.body.email || '').trim().toLowerCase();
   const customers = readCustomers();
