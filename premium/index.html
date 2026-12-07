@@ -8,16 +8,21 @@
 <p class="pull-hint" id="hint">PULL THE CORD TO SWITCH ON</p>
 <div class="sequence" id="sequence" aria-live="polite"><button class="character" id="dragon"><span class="emoji">🐉</span><b>RED DRAGON</b><small id="dragonCount">Tap 3 times</small></button><button class="character" id="guardians"><span class="emoji">🧍‍♂️ 🧍‍♀️</span><b>THE GUARDIANS</b><small id="guardianCount">Tap 2 times</small></button></div>
 <div class="login show" id="auth">
-<div class="brand">SECURE GATEWAY</div><h1>Welcome to RedDragon.</h1><p class="sub">Owner accounts and approved Premium customers sign in here.</p>
-<form id="login"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username" required><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required><button class="primary" type="submit">UNLOCK DASHBOARD</button><div class="error" id="error" role="alert"></div></form>
+<div class="brand">SECURE GATEWAY</div><h1>Welcome to RedDragon.</h1><p class="sub">Owners and Premium customers sign in securely here.</p>
+<form id="emailLogin">
+<label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required>
+<div id="codeStep" class="hide"><label for="emailCode">6-digit verification code</label><input id="emailCode" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></div>
+<button class="primary" id="emailAction" type="submit">CONTINUE WITH EMAIL</button>
+<div class="error" id="error" role="alert"></div>
+<p class="sub" id="emailHint">We'll email you a one-time sign-in code. No password needed.</p>
+</form>
 <div class="oauth-divider">OR CONTINUE WITH</div>
 <div class="oauth-actions" aria-label="Social sign in">
 <a class="oauth-button" href="/premium/auth/google"><span class="mark" aria-hidden="true">G</span> Google</a>
 <a class="oauth-button" href="/premium/auth/github"><span class="mark" aria-hidden="true">⌘</span> GitHub</a>
 </div>
 <div class="oauth-message" id="oauthMessage" role="status" aria-live="polite"></div>
-<div style="border-top:1px solid var(--line);margin-top:22px;padding-top:18px"><b>New customer?</b><p class="sub">Register for Premium. Your account stays pending until the owner approves it.</p>
-<form id="register"><label for="newEmail">Email address</label><input id="newEmail" type="email" autocomplete="email" required><label for="newPassword">Create password (10+ characters)</label><input id="newPassword" type="password" minlength="10" autocomplete="new-password" required><button class="primary" type="submit">REQUEST PREMIUM ACCESS</button><div class="error" id="registerError" role="alert"></div></form></div></div>
+</div>
 <section class="dashboard" id="dashboard"><div class="top"><div><div class="brand">REDDRAGON CONTROL ROOM</div><h1>Premium dashboard</h1><div class="sub" id="welcome"></div></div><button class="logout" id="logout">Sign out</button></div><div class="cards">
 <article class="card"><span class="status" id="movieStatus">CHECKING</span><b>🎬 Movies Premium</b><p>Private movie service configuration and access status.</p></article>
 <article class="card"><span class="status" id="youtubeStatus">CHECKING</span><b>▶ YouTube Premium</b><p>Private YouTube service configuration and access status.</p></article>
