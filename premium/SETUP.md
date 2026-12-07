@@ -1,75 +1,48 @@
 # RedDragon Premium access
 
-The private dashboard is mounted at `/premium` on the existing Express backend. Keep the backend port at **6988**.
+The private dashboard is mounted at `/premium` on the existing Express backend. Keep backend port **6988** unchanged.
 
-## Server environment
+## Required Pterodactyl environment variables
 
-Set these variables in the backend host environment. Do not commit them to GitHub or place them in HTML/JavaScript.
+- `PREMIUM_OWNER_EMAILS`: comma-separated allowlist of the four owner email addresses. Only these accounts receive **Premium+Owner**.
+- `PREMIUM_SESSION_SECRET`: cryptographically random secret of at least 32 characters.
+- `RESEND_API_KEY`: Resend API key with sending permission.
+- `PREMIUM_EMAIL_FROM`: sender identity on a verified Resend domain, e.g. `RedDragon RSA <login@your-verified-domain>`.
 
-- `PREMIUM_OWNER_EMAILS`: comma-separated list of the four owner email addresses. These accounts receive **Premium+Owner**.
-- `PREMIUM_PASSWORD_HASH`: shared owner password hash, generated locally with `node premium/create-password-hash.js`. All owner emails use this owner password.
-- `PREMIUM_SESSION_SECRET`: random secret of at least 32 characters.
-- Existing service credentials such as `TMDB_API_READ_ACCESS_TOKEN` remain server-side.
+Keep all secrets out of GitHub and frontend files.
 
-Example format only (replace with the approved owner addresses):
-```env
-PREMIUM_OWNER_EMAILS=owner1@example.com,owner2@example.com
-```
+## Passwordless email sign-in
+
+The login page offers **Continue with Email**, Google, and GitHub. Email sign-in sends a six-digit one-time code using Resend. Codes expire after 10 minutes, are stored only as HMAC digests in process memory, and allow at most five verification attempts. Requests are throttled. No RedDragon password is needed.
+
+An email matching the owner allowlist receives Premium+Owner after successful code verification. A new non-owner email becomes a pending Premium customer after verification. Owners approve pending registrations. Active customers sign in with a fresh email code; revoked accounts are denied.
+
+Email challenges are held in memory, so restarting the backend invalidates outstanding codes. Customer records persist in `premium/data/customers.json`.
+
+## Resend setup
+
+1. Create a Resend account and verify a sending domain.
+2. Create a restricted sending API key.
+3. Add `RESEND_API_KEY` and `PREMIUM_EMAIL_FROM` to the Pterodactyl environment.
+4. Never paste the API key into chat or commit it.
+
+Official guide: https://resend.com/nodejs/
 
 ## Google and GitHub sign-in
 
-Create OAuth applications with these exact callback URLs:
+Register these exact callback URLs:
 
 - Google: `https://backend.reddragonrsa.com/premium/auth/google/callback`
 - GitHub: `https://backend.reddragonrsa.com/premium/auth/github/callback`
 
-Set these variables in the Pterodactyl backend environment. Keep all client secrets private:
+Configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_CALLBACK_URL` in Pterodactyl. Google requires a verified email; GitHub uses the primary verified email.
 
-- `GOOGLE_CLIENT_ID`
-- `GOOGLE_CLIENT_SECRET`
-- `GOOGLE_CALLBACK_URL`
-- `GITHUB_CLIENT_ID`
-- `GITHUB_CLIENT_SECRET`
-- `GITHUB_CALLBACK_URL`
+## Customer management
 
-The callback URL values must exactly match the URLs registered in each provider console. Google requests OpenID Connect email/profile scopes and requires `email_verified=true`. GitHub requests `read:user user:email` and uses the primary verified email returned by GitHub.
+Owners can approve or revoke customers in the dashboard. Owners can also create an active Premium customer account; that customer signs in using a code sent to their email. Customers never receive owner controls.
 
-A verified email matching `PREMIUM_OWNER_EMAILS` receives Owner + Premium. A different email is added as a pending Premium customer and must be approved by an owner before dashboard access. An existing active customer can sign in with a verified matching email. OAuth does not promote customers to owner.
+Customer data is stored in `premium/data/customers.json`, excluded from Git. Use persistent writable storage on the backend host.
 
-## Customer accounts
+## Deployment and security
 
-Customers register at `/premium` with an email and their own password (minimum 10 characters). Registration is pending until an owner approves it from the owner dashboard. Approved customers receive **Premium only**. Owners can revoke customer access from the same screen.
-
-Owners can also use **Add Customer** in the owner dashboard to create an active customer account directly. The server generates a unique login code, stores only its scrypt hash, and returns the plaintext code once for the owner to copy and send to that customer. The code is the customer's password for email login; if lost, revoke the account and create a replacement after removing the old record.
-
-The customer account store is created at `premium/data/customers.json` and is excluded from Git. Back up this file securely. The backend host must have persistent writable storage; ephemeral serverless filesystems are not suitable for this file-based account store.
-
-**Email verification:** registration currently does not send a verification email. Before approving a registration, the owner must independently confirm that the person controls that email address.
-
-## Security
-
-- Owner role is derived from the server-side `PREMIUM_OWNER_EMAILS` allowlist.
-- Owner approval/revocation endpoints require a signed owner session.
-- Customers cannot call owner-management endpoints.
-- Passwords are stored as scrypt hashes. Session cookies are HttpOnly and SameSite=Strict.
-- Use HTTPS in production. Never expose passwords, hashes, session secrets, or provider keys in frontend files.
-
-## Existing server mount
-
-With the other imports in `server.js`:
-```js
-const premiumRouter = require('./premium');
-```
-
-Before the generic 404 handler:
-```js
-app.use('/premium', premiumRouter);
-```
-
-Keep port **6988** and the existing API routes unchanged.
-
-## Current scope
-
-Implemented: existing lamp/dragon/guardians animation, email login, customer registration, owner approval and revocation, role-specific dashboard display, signed sessions, and service configuration status.
-
-Not yet implemented: email verification, actual movie/YouTube premium operations, API-key editing, or live start/stop service controls. These must be connected to real backend services before being advertised as operational.
+Use HTTPS. Owner role is derived only from the server-side email allowlist. OTP digests and session cookies are protected server-side. Keep port **6988**, the existing Express mount, and unrelated API routes unchanged. This branch still requires syntax checks, runtime testing, and Pterodactyl environment configuration before deployment.
