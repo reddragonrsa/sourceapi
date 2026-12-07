@@ -1,7 +1,11 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const youtubeRouter = require('./api/v1/youtube');
+const apkRouter = require('./api/v1/apk');
+const premiumRouter = require('./premium');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 6988;
@@ -27,7 +31,7 @@ app.get('/api', (_req, res) => {
     version: '1.0.0',
     status: 'online',
     port: PORT,
-    endpoints: ['/api/v1/modules', '/api/v1/movies']
+    endpoints: ['/api/v1/modules', '/api/v1/movies', '/api/v1/youtube']
   });
 });
 
@@ -39,14 +43,20 @@ app.get('/api/v1/modules', (_req, res) => {
     modules: [
       { name: 'AI', endpoint: '/api/v1/ai', status: 'planned' },
       { name: 'Images', endpoint: '/api/v1/image', status: 'planned' },
-      { name: 'YouTube', endpoint: '/api/v1/youtube', status: 'planned' },
+      { name: 'YouTube', endpoint: '/api/v1/youtube', status: 'active' },
       { name: 'Anime', endpoint: '/api/v1/anime', status: 'planned' },
-      { name: 'APK', endpoint: '/api/v1/apk', status: 'planned' },
+      { name: 'APK', endpoint: '/api/v1/apk', status: 'active' },
       { name: 'Text Tools', endpoint: '/api/v1/tools/styletext', status: 'planned' },
-      { name: 'Movie Box', endpoint: '/api/v1/movies', status: 'requires_config' }
+      { name: 'Movie Box', endpoint: '/api/v1/movies', status: 'active' }
     ]
   });
 });
+
+app.use('/api/v1/apk', apkRouter);
+app.use('/api/v1/youtube', youtubeRouter);
+
+// Private owner dashboard. Keep this before the generic 404 handler.
+app.use('/premium', premiumRouter);
 
 app.get('/api/v1/movies', async (req, res) => {
   const token = process.env.TMDB_API_READ_ACCESS_TOKEN;
@@ -74,9 +84,19 @@ app.get('/api/v1/movies', async (req, res) => {
   }
 
   try {
-    const upstream = await fetch(`${TMDB_BASE}${path}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
-    });
+    let upstream;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        upstream = await fetch(TMDB_BASE + path, {
+          headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+          signal: AbortSignal.timeout(20000)
+        });
+        break;
+      } catch (error) {
+        if (attempt === 2) throw error;
+        console.error("TMDB request failed; retrying:", error.cause?.code || error.message);
+      }
+    }
     const data = await upstream.json().catch(() => ({}));
     if (!upstream.ok) {
       return res.status(upstream.status === 401 ? 502 : upstream.status).json({
@@ -122,6 +142,7 @@ app.get('/api/v1/movies', async (req, res) => {
       }))
     });
   } catch (_error) {
+    console.error('TMDB ERROR:', _error);
     return res.status(502).json({ success: false, error: 'Movie provider is temporarily unavailable.' });
   }
 });
