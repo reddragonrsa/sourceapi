@@ -22,7 +22,9 @@ function requireAIKey(req, res, next) {
 
 function requireBotApiKey(req, res, next) {
   const expected = process.env.DFS_BOT_API_KEY;
-  if (!expected) return next();
+  if (!expected) {
+    return res.status(503).json({ success: false, error: { code: 'API_AUTH_NOT_CONFIGURED', message: 'Backend API authentication is not configured.' } });
+  }
   const header = req.get('authorization') || '';
   const supplied = header.startsWith('Bearer ') ? header.slice(7) : '';
   const a = Buffer.from(supplied);

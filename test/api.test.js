@@ -20,6 +20,7 @@ function request(method, pathname, body, headers = {}) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
     const req = http.request(`${base}${pathname}`, { method, headers: {
+      authorization: 'Bearer test-key-for-tests-only',
       ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}),
       ...headers
     } }, (res) => {
@@ -66,7 +67,7 @@ const auth = { authorization: 'Bearer test-key-for-tests-only' };
 test.before(async () => {
   process.env.NODE_ENV = 'test';
   process.env.AI_API_KEY = 'test-key-for-tests-only';
-  delete process.env.DFS_BOT_API_KEY;
+  process.env.DFS_BOT_API_KEY = 'test-key-for-tests-only';
   delete process.env.GOOGLE_CSE_API_KEY;
   delete process.env.GOOGLE_CSE_ID;
   delete process.env.HF_TOKEN;
@@ -83,7 +84,10 @@ test.before(async () => {
       if (query.includes('Media(id:')) return response({ data: { Media: { id: 1, idMal: 2, title: { romaji: 'Fixture anime' }, studios: { nodes: [] } } } });
       return response({ data: { Page: { pageInfo: { hasNextPage: false, total: 1 }, media: [{ id: 1, title: { romaji: 'Fixture anime' } }] } } });
     }
+    if (url.includes('youtube.com/oembed')) return response({ title: 'Fixture YouTube title', author_name: 'Fixture channel', author_url: 'https://www.youtube.com/@fixture', thumbnail_url: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' });
+    if (url.includes('youtube.com/results')) return new Response('var ytInitialData = {"videoRenderer":{"videoId":"abcdefghijk","title":{"runs":[{"text":"Fixture YouTube search result"}]},"ownerText":{"simpleText":"Fixture channel"},"lengthText":{"simpleText":"3:12"}}};', { headers: { 'content-type': 'text/html' } });
     if (url.includes('commons.wikimedia.org')) return url.includes('meta=siteinfo') ? response({ query: { general: { sitename: 'Wikimedia Commons' } } }) : response({ query: { pages: {} } });
+    if (url.includes('ws75.aptoide.com')) return response({ info: { status: 'OK' }, datalist: { list: [{ id: 'fixture-app', name: 'Fixture App', package: 'com.example.fixture', developer: { name: 'Fixture Dev' }, file: { vername: '1.2.3', filesize: 1234, malware: { rank: 'TRUSTED' }, path: 'https://downloads.example.test/fixture.apk' }, stats: { rating: { avg: 4.5 }, downloads: 2000 }, icon: 'https://cdn.example.test/icon.png' }] } });
     if (url.includes('api.themoviedb.org')) return response({ images: {}, change_keys: [] });
     throw new Error(`Unexpected upstream URL in test: ${url}`);
   };
@@ -113,6 +117,9 @@ test('server health and module status expose truthful states', async () => {
   assert.equal(dashboard.status, 200);
   assert.equal(dashboard.body.modules.find((m) => m.name === 'Anime').status, 'configured_unverified');
   assert.equal(JSON.stringify(dashboard.body).includes('test-key-for-tests-only'), false);
+  const premiumPage = await request('GET', '/premium/');
+  assert.equal(premiumPage.status, 200);
+  assert.match(premiumPage.headers['content-type'], /text\/html/);
 });
 
 test('provider readiness probes reject HTTP 2xx error payloads', async () => {
@@ -126,14 +133,31 @@ test('provider readiness probes reject HTTP 2xx error payloads', async () => {
 });
 
 test('inference endpoints require the configured backend API key', async () => {
-  const result = await request('POST', '/api/v1/ai/chat', { message: 'hello' });
+  const result = await request('POST', '/api/v1/ai/chat', { message: 'hello' }, { authorization: '' });
   assert.equal(result.status, 401);
   assert.equal(result.body.error.code, 'UNAUTHORIZED');
+});
+
+test('protected API routes fail closed if the backend authentication key is missing', async () => {
+  const previous = process.env.DFS_BOT_API_KEY;
+  delete process.env.DFS_BOT_API_KEY;
+  try {
+    const result = await request('GET', '/api/v1/anime/popular');
+    assert.equal(result.status, 503);
+    assert.equal(result.body.error.code, 'API_AUTH_NOT_CONFIGURED');
+  } finally { process.env.DFS_BOT_API_KEY = previous; }
 });
 
 test('existing YouTube inspection route remains mounted and validates URLs', async () => {
   const invalid = await request('GET', '/api/v1/youtube/inspect?url=https%3A%2F%2Fexample.com%2F');
   assert.equal(invalid.status, 400);
+  const inspected = await request('GET', '/api/v1/youtube/inspect?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabcdefghijk');
+  assert.equal(inspected.status, 200);
+  assert.equal(inspected.body.metadata.available, true);
+  assert.equal(inspected.body.title, 'Fixture YouTube title');
+  const search = await request('GET', '/api/v1/youtube/search?q=fixture%20artist');
+  assert.equal(search.status, 200);
+  assert.equal(search.body.results[0].videoId, 'abcdefghijk');
 });
 
 test('AI input validation and missing Hugging Face configuration are distinct', async () => {
@@ -147,6 +171,59 @@ test('AI input validation and missing Hugging Face configuration are distinct', 
   const noToken = await request('POST', '/api/v1/ai/chat', { message: 'hello' }, auth);
   assert.equal(noToken.status, 503);
   assert.equal(noToken.body.error.code, 'AI_NOT_CONFIGURED');
+});
+
+test('AI and text inference handlers return explicit fixture responses without live provider calls', async () => {
+  const hf = require('../services/huggingface');
+  const previous = { chatCompletion: hf.chatCompletion, createEmbeddings: hf.createEmbeddings, generateImage: hf.generateImage, token: process.env.HF_TOKEN };
+  process.env.HF_TOKEN = 'fixture-only-token';
+  hf.chatCompletion = async ({ messages }) => {
+    const instruction = messages.find((turn) => turn.role === 'system')?.content || '';
+    const content = instruction.includes('Classify using only') || instruction.includes('Allowed labels')
+      ? '{"label":"positive","reason":"Fixture classification."}'
+      : 'Fixture inference output.';
+    return { choices: [{ message: { content } }], model: 'fixture-model', usage: { total_tokens: 4 } };
+  };
+  hf.createEmbeddings = async (inputs) => inputs.map(() => [0.1, 0.2]);
+  hf.generateImage = async () => new Blob([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' });
+  try {
+    const chat = await request('POST', '/api/v1/ai/chat', { message: 'Hello' }, auth);
+    assert.equal(chat.status, 200);
+    assert.equal(chat.body.text, 'Fixture inference output.');
+
+    const task = await request('POST', '/api/v1/ai/tasks', { task: 'classify', input: 'Great!', labels: ['positive', 'negative'] }, auth);
+    assert.equal(task.status, 200);
+    assert.equal(task.body.classification.label, 'positive');
+
+    const embeddings = await request('POST', '/api/v1/ai/embeddings', { inputs: ['DFS API'], inputType: 'query' }, auth);
+    assert.equal(embeddings.status, 200);
+    assert.deepEqual(embeddings.body.embeddings, [[0.1, 0.2]]);
+
+    const image = await request('POST', '/api/v1/ai/image', { prompt: 'A red dragon.' }, auth);
+    assert.equal(image.status, 200);
+    assert.match(image.headers['content-type'], /image\/png/);
+
+    const vision = await upload('/api/v1/ai/vision', 'image/png', Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    assert.equal(vision.status, 200);
+    assert.equal(vision.body.text, 'Fixture inference output.');
+
+    for (const [path, body] of [
+      ['/api/v1/tools/summarize', { text: 'Summarize this.' }],
+      ['/api/v1/tools/translate', { text: 'Hello', targetLanguage: 'isiXhosa' }],
+      ['/api/v1/tools/rewrite', { text: 'Rewrite this.', style: 'concise' }],
+      ['/api/v1/tools/grammar', { text: 'She go.' }]
+    ]) assert.equal((await request('POST', path, body, auth)).status, 200, path);
+
+    const classified = await request('POST', '/api/v1/tools/classify', { text: 'Great!', labels: ['positive', 'negative'] }, auth);
+    assert.equal(classified.status, 200);
+    assert.equal(classified.body.classification.label, 'positive');
+  } finally {
+    hf.chatCompletion = previous.chatCompletion;
+    hf.createEmbeddings = previous.createEmbeddings;
+    hf.generateImage = previous.generateImage;
+    if (previous.token === undefined) delete process.env.HF_TOKEN;
+    else process.env.HF_TOKEN = previous.token;
+  }
 });
 
 test('text utilities work and enforce input validation', async () => {
@@ -168,6 +245,9 @@ test('Commons image search validates queries and returns sourced data', async ()
   assert.equal(result.status, 200);
   assert.equal(result.body.source, 'Wikimedia Commons');
   assert.equal(result.body.attributionRequired, true);
+  const legacy = await request('GET', '/api/v1/image/search?q=red%20dragon&source=commons');
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.body.source, 'Wikimedia Commons');
   const invalidId = await request('GET', '/api/v1/images/not-a-page-id');
   assert.equal(invalidId.status, 400);
   const missingImage = await request('GET', '/api/v1/images/123456789');
@@ -220,8 +300,17 @@ test('TMDB Movie Box keeps missing-key behavior and validates request parameters
   assert.ok(tvDetails.body.series);
 });
 
+test('Aptoide APK search route validates inputs and returns provider-shaped results', async () => {
+  const invalid = await request('GET', '/api/v1/apk/search?q=x');
+  assert.equal(invalid.status, 400);
+  const result = await request('GET', '/api/v1/apk/search?q=fixture%20app&limit=2');
+  assert.equal(result.status, 200);
+  assert.equal(result.body.source, 'Aptoide');
+  assert.equal(result.body.results[0].packageName, 'com.example.fixture');
+});
+
 test('vision upload and image generation require auth and validate requests', async () => {
-  const noAuth = await request('POST', '/api/v1/images/generate', { prompt: 'test' });
+  const noAuth = await request('POST', '/api/v1/images/generate', { prompt: 'test' }, { authorization: '' });
   assert.equal(noAuth.status, 401);
   const noToken = await request('POST', '/api/v1/images/generate', { prompt: 'test' }, auth);
   assert.equal(noToken.status, 503);

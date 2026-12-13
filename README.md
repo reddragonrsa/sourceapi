@@ -7,6 +7,8 @@ Node.js and Express API for the RedDragon RSA backend. The Pterodactyl listener 
 | Module | Endpoint | Method and purpose |
 | --- | --- | --- |
 | Status | `/api/v1/modules` | `GET`; cached provider/configuration readiness for each module. A configured token is not reported as a passed inference test. |
+| API Explorer | `/api/v1/docs`, `/api/v1/docs/openapi.json`, `/api/v1/docs/endpoints`, `/api/v1/docs/endpoints/:module` | `GET`; JSON registry generated from the runtime Express routes, with illustrative request/response examples and secret-free configuration flags. |
+| API Explorer tools | `/api/v1/docs/build-url`, `/api/v1/docs/validate-request` | `POST`; validate registered paths, query/body fields and build URLs using `PUBLIC_API_BASE_URL`. These routes do not execute requests or fetch caller URLs. |
 | AI chat | `/api/v1/ai/chat` | `POST`; assistant chat with optional recent `history`. |
 | AI tasks | `/api/v1/ai/tasks` | `POST`; `summarize`, `translate`, `rewrite`, `classify`, grounded `qa`, or `grammar`. |
 | Image understanding | `/api/v1/ai/vision` | `POST multipart/form-data`; attach one JPEG, PNG or WebP as `image` and optionally a `prompt`. Max 4 MB. |
@@ -28,7 +30,15 @@ Node.js and Express API for the RedDragon RSA backend. The Pterodactyl listener 
 | Movie Box | `/api/v1/movies` | `GET`; backward-compatible movie search/details plus TV search/details, popular and trending. See examples below. |
 | Public status page | `/premium` | RedDragon-branded page populated from the same module status registry. |
 
-All AI and text-tool requests use `{ "success": true, ... }` on success and structured `{ "success": false, "error": { "code", "message" } }` responses on failure. AI, generated-image, text-tool and default Google image-search endpoints require `Authorization: Bearer $AI_API_KEY` or the configured bot key. Downloader endpoints fail closed unless `DFS_BOT_API_KEY` is configured and supplied. The Hugging Face and Google CSE credentials are never accepted from a client request.
+All AI and text-tool requests use `{ "success": true, ... }` on success and structured `{ "success": false, "error": { "code", "message" } }` responses on failure. AI/text-tool routes accept `Authorization: Bearer <AI_API_KEY or DFS_BOT_API_KEY>`; image, downloader and other protected bot-facing routes require the configured `DFS_BOT_API_KEY`. Protected routes return 503 when their required auth secret is not configured. The Hugging Face and Google CSE credentials are never accepted from a client request. Registry examples are explicitly illustrative, not test results. For actual endpoint tests, the frontend calls the registered URL directly and measures the returned HTTP status, duration and body; the docs service never acts as a request proxy.
+
+## API Explorer workflow
+
+Fetch `GET /api/v1/docs/endpoints` for the registered route catalogue or `GET /api/v1/docs/openapi.json` for OpenAPI 3.1. The registry identifies each method, path template, path/query/body fields, auth requirement, examples and current configuration status. Configuration flags only indicate whether required settings are present; they do not claim a provider call succeeded. Response examples are labelled illustrative.
+
+Build a complete URL with `POST /api/v1/docs/build-url`, for example `{"endpoint":"/api/v1/youtube/search","method":"GET","query":{"q":"Adele"}}`. Validate requests with `POST /api/v1/docs/validate-request` using the same `endpoint`, `method`, `pathParams`, `query`, `body` and (for multipart routes) `files` fields. These two endpoints are rate-limited to 20 requests per minute outside test mode. Set `PUBLIC_API_BASE_URL` in the backend environment for full public URLs; if it is unset, URL generation returns a configuration error rather than guessing a host.
+
+The docs API does not proxy or execute endpoint requests. To show real HTTP status, elapsed time and response JSON in a frontend API Explorer, call the generated registered URL directly from the frontend, add the caller's bearer credential there, and measure the actual response. Configure `CORS_ORIGIN` to the allowed frontend origin(s); never place a backend/provider secret in browser code.
 
 ## Example requests
 
@@ -51,8 +61,9 @@ curl "$API_BASE/api/v1/tools/translate" \
   -d '{"text":"Welcome to RedDragon RSA.","targetLanguage":"isiZulu"}'
 
 curl "$API_BASE/api/v1/images/search?q=African%20wildlife&limit=5" \
-  -H "Authorization: Bearer $AI_API_KEY"
-curl "$API_BASE/api/v1/images/search?q=African%20wildlife&source=commons&limit=5"
+  -H "Authorization: Bearer $DFS_BOT_API_KEY"
+curl "$API_BASE/api/v1/images/search?q=African%20wildlife&source=commons&limit=5" \
+  -H "Authorization: Bearer $DFS_BOT_API_KEY"
 curl "$API_BASE/api/v1/anime/search?q=One%20Piece&limit=5"
 curl "$API_BASE/api/v1/anime/popular?limit=5"
 curl "$API_BASE/api/v1/anime/123/characters?limit=10"
@@ -67,7 +78,7 @@ For vision, send `multipart/form-data` to `/api/v1/ai/vision` with fields `image
 
 ## Backend environment
 
-Copy `.env.example` to a private `.env` for Termux testing. In Pterodactyl, set these in the server's private environment panel. Make a fine-grained Hugging Face token with Inference Providers permission. Generate a long random `AI_API_KEY` and `DFS_BOT_API_KEY`, for example with `openssl rand -hex 32`, and share them only with trusted server-side callers. Downloader APIs require `DFS_BOT_API_KEY`; AI and text routes accept it or `AI_API_KEY`. Google Images requires `GOOGLE_CSE_API_KEY` and `GOOGLE_CSE_ID` from an eligible existing Google Custom Search JSON API account. Set `PORT=6988` only if Pterodactyl does not inject its assigned value.
+Copy `.env.example` to a private `.env` for Termux testing. In Pterodactyl, set these in the server's private environment panel. Make a fine-grained Hugging Face token with Inference Providers permission. Generate a long random `AI_API_KEY` and `DFS_BOT_API_KEY`, for example with `openssl rand -hex 32`, and share them only with trusted server-side callers. AI and text-tool routes accept either key; protected image, anime, movie, YouTube, APK and downloader routes require `DFS_BOT_API_KEY` and return 503 if it is missing. Google Images requires `GOOGLE_CSE_API_KEY` and `GOOGLE_CSE_ID` from an eligible existing Google Custom Search JSON API account. Set `PUBLIC_API_BASE_URL` to the deployed API origin to enable complete URLs in the docs builder. Set `PORT=6988` only if Pterodactyl does not inject its assigned value.
 
 The default model/provider mappings were checked against the Hugging Face Hub on 13 December 2026 without running inference: `Qwen/Qwen3-30B-A3B-Instruct-2507` had Nebius live; `google/gemma-3-4b-it` had DeepInfra and Parasail live; `black-forest-labs/FLUX.1-schnell` had fal-ai and Wavespeed live, while DeepInfra reported an error; `intfloat/multilingual-e5-large-instruct` had DeepInfra and hf-inference live. Gemma and FLUX are gated on Hugging Face and may require accepting model terms. Provider mappings, model access and prices can change. Check current Hub mappings before deployment and verify any paid inference with a small authenticated call.
 
@@ -83,7 +94,7 @@ The live smoke run on 13 December 2026 returned successful search responses from
 
 Provider references: [AniList API documentation](https://anilist.gitbook.io/anilist-apiv2-docs/), [AniList GraphQL endpoint](https://graphql.anilist.co/), [Google Custom Search JSON API overview](https://developers.google.com/custom-search/v1/overview), [Wikimedia Commons API search](https://www.mediawiki.org/wiki/API:Search), [Wikimedia Commons image info](https://www.mediawiki.org/wiki/API:Imageinfo), and [TMDB API getting started](https://developer.themoviedb.org/docs/getting-started). Model/provider metadata was checked against the [Hugging Face Hub model API](https://huggingface.co/docs/hub/api) on 13 December 2026; the repository records model IDs and observed provider mappings above but does not treat metadata as a guarantee of availability or price.
 
-The downloader routes live in the backend and do not alter the existing bot plugin providers. The bot's social commands still need migration to call DFS before they can be described as DFS-connected. This repository has no Vercel frontend project; `/premium` is served by this backend. A separate Vercel frontend should call a same-origin/server-side proxy that stores API credentials only in server-side environment variables. Browser code must never receive any backend secret.
+The downloader routes live in the backend. The current bot integration routes its social downloaders and `.download` command through DFS and preserves the existing command aliases/menu category; provider outcomes still require live verification. This repository has no Vercel frontend project; `/premium` is served by this backend. A separate Vercel frontend should call a same-origin/server-side proxy that stores API credentials only in server-side environment variables. Browser code must never receive any backend secret.
 
 ## Install, test and run
 
