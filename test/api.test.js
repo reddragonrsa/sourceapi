@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { test } = require('node:test');
+const originalFetch = global.fetch;
 
 process.env.CORS_ORIGIN = 'https://sourceapi-lemon.vercel.app,https://*.vercel.app';
 delete process.env.HF_TOKEN;
@@ -22,7 +23,7 @@ test('local API HTTP contracts', async t => {
   await once(server, 'listening');
   t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const get = path => fetch(base + path);
+  const get = path => originalFetch(base + path);
 
   await t.test('health and module registry report actual local configuration', async () => {
     const response = await get('/api/health');
@@ -43,11 +44,51 @@ test('local API HTTP contracts', async t => {
     const movies = await get('/api/v1/movies?action=popular');
     assert.equal(movies.status, 503);
     assert.equal((await movies.json()).code, 'MOVIE_API_NOT_CONFIGURED');
-    const images = await fetch(base + '/api/v1/images/generate', {
+    const images = await originalFetch(base + '/api/v1/images/generate', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'sunset over mountains' })
     });
     assert.equal(images.status, 503);
     assert.equal((await images.json()).code, 'IMAGE_GENERATION_NOT_CONFIGURED');
+  });
+
+  await t.test('Hugging Face chat and image routes call configured providers with server-side credentials', async () => {
+    process.env.HF_TOKEN = 'test-hf-token';
+    process.env.HF_CHAT_MODEL = 'test/model';
+    process.env.HF_IMAGE_ENDPOINT_URL = 'https://test-region.endpoints.huggingface.cloud';
+    const providerCalls = [];
+    global.fetch = async (input, options = {}) => {
+      const url = String(input);
+      providerCalls.push({ url, options });
+      if (url === 'https://router.huggingface.co/v1/chat/completions') {
+        return new Response(JSON.stringify({ model: 'test/model', choices: [{ message: { content: 'Hello from the mocked model.' } }], usage: { total_tokens: 7 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url === process.env.HF_IMAGE_ENDPOINT_URL) return new Response(Buffer.from('png-image-bytes'), { status: 200, headers: { 'content-type': 'image/png' } });
+      throw new Error(`Unexpected Hugging Face URL: ${url}`);
+    };
+    try {
+      const chat = await originalFetch(base + '/api/v1/ai/chat', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'Say hello.' })
+      });
+      const chatData = await chat.json();
+      assert.equal(chat.status, 200);
+      assert.equal(chatData.message, 'Hello from the mocked model.');
+      assert.equal(providerCalls[0].options.headers.Authorization, 'Bearer test-hf-token');
+      assert.equal(JSON.parse(providerCalls[0].options.body).model, 'test/model');
+
+      const image = await originalFetch(base + '/api/v1/images/generate', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'A sunset over the sea.' })
+      });
+      const imageData = await image.json();
+      assert.equal(image.status, 200);
+      assert.match(imageData.imageData, /^data:image\/png;base64,/);
+      assert.equal(providerCalls[1].options.headers.Authorization, 'Bearer test-hf-token');
+      assert.equal(JSON.parse(providerCalls[1].options.body).inputs, 'A sunset over the sea.');
+    } finally {
+      global.fetch = originalFetch;
+      delete process.env.HF_TOKEN;
+      delete process.env.HF_CHAT_MODEL;
+      delete process.env.HF_IMAGE_ENDPOINT_URL;
+    }
   });
 
   await t.test('local utilities return text JSON and a real PNG QR response', async () => {
@@ -67,7 +108,7 @@ test('local API HTTP contracts', async t => {
     const missing = await get('/does-not-exist');
     assert.equal(missing.status, 404);
     assert.match(missing.headers.get('content-type'), /application\/json/);
-    const cors = await fetch(base + '/api/health', { headers: { Origin: 'https://sourceapi-git-feature-preview.vercel.app' } });
+    const cors = await originalFetch(base + '/api/health', { headers: { Origin: 'https://sourceapi-git-feature-preview.vercel.app' } });
     assert.equal(cors.headers.get('access-control-allow-origin'), 'https://sourceapi-git-feature-preview.vercel.app');
   });
 });

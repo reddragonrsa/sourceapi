@@ -4,7 +4,7 @@
   "description": "RedDragon RSA Node.js API server for Pterodactyl on port 6988",
   "main": "server.js",
   "scripts": {
-    "test": "node --check server.js && node --check api/v1/ai.js && node --check api/v1/anime.js && node --check api/v1/images.js && node --check api/v1/tools.js && node --check api/v1/module-status.js && node --check api/v1/modules.js && node --check api/v1/movies.js && node --check api/v1/download/inspect.js && node --test test/*.test.js",
+    "test": "node --check server.js && node --check api/v1/ai.js && node --check api/v1/anime.js && node --check api/v1/images.js && node --check api/v1/bot.js && node --check api/v1/tools.js && node --check api/v1/module-status.js && node --check api/v1/modules.js && node --check api/v1/movies.js && node --check api/v1/download/inspect.js && node --test test/*.test.js",
     "start": "node server.js",
     "dev": "node --watch server.js"
   },

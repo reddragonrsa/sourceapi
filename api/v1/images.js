@@ -41,7 +41,7 @@ router.post('/generate', rateLimit({ windowMs: 60_000, limit: 4, standardHeaders
   let parsed;
   try { parsed = new URL(endpoint); } catch { return res.status(503).json({ success: false, error: 'HF_IMAGE_ENDPOINT_URL is invalid.' }); }
   const host = parsed.hostname.toLowerCase();
-  const trustedHost = host === 'huggingface.co' || host.endsWith('.huggingface.co') || host === 'huggingface.tech' || host.endsWith('.huggingface.tech');
+  const trustedHost = host === 'huggingface.co' || host.endsWith('.huggingface.co') || host === 'huggingface.tech' || host.endsWith('.huggingface.tech') || host.endsWith('.endpoints.huggingface.cloud');
   if (parsed.protocol !== 'https:' || !trustedHost) return res.status(503).json({ success: false, error: 'Image endpoint must be an HTTPS Hugging Face host.' });
 
   try {

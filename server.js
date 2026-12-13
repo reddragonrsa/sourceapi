@@ -36,6 +36,7 @@ app.get('/api/v1/modules', (_req, res) => res.json({ success: true, name: 'DFS A
 app.use('/api/v1/ai', require('./api/v1/ai'));
 app.use('/api/v1/anime', require('./api/v1/anime'));
 app.use('/api/v1/images', require('./api/v1/images'));
+app.use('/api/v1/bot', require('./api/v1/bot'));
 app.use('/api/v1/tools', require('./api/v1/tools'));
 app.get('/api/v1/movies', require('./api/v1/movies'));
 
