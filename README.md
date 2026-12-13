@@ -12,18 +12,23 @@ Node.js and Express API for the RedDragon RSA backend. The Pterodactyl listener 
 | Image understanding | `/api/v1/ai/vision` | `POST multipart/form-data`; attach one JPEG, PNG or WebP as `image` and optionally a `prompt`. Max 4 MB. |
 | Embeddings | `/api/v1/ai/embeddings` | `POST`; 1–32 strings, with `inputType` `query` or `passage`. |
 | Text-to-image | `/api/v1/ai/image` or `/api/v1/images/generate` | `POST`; JSON `{ "prompt": "..." }`; returns image bytes. |
-| Image search | `/api/v1/images/search?q=...&limit=10` | `GET`; Wikimedia Commons search with attribution and license information. Legacy alias `/api/v1/image` is also mounted. |
-| Image metadata | `/api/v1/images/:pageId` | `GET`; validated Wikimedia Commons page ID and attribution details. |
+| Image search | `/api/v1/images/search?q=...&limit=10` | `GET`; Google Custom Search image results by default. Use `source=commons` for the Wikimedia Commons compatibility source. Google results expose an opaque short-lived relay ID and do not assert image licensing. Legacy alias `/api/v1/image` is also mounted. |
+| Image metadata and relay | `/api/v1/images/:pageId`, `/api/v1/images/file/:pageId` | `GET`; serves Commons page IDs and Google opaque IDs. Google results expire after 10 minutes and remote images are fetched through a DNS/redirect-validated relay capped at 12 MB. |
 | Anime search | `/api/v1/anime/search?q=...` | `GET`; AniList GraphQL search. Supports `page` and `limit`. |
 | Anime popular / trending | `/api/v1/anime/popular`, `/api/v1/anime/trending` | `GET`; AniList popularity and trending rankings (not current-season-only results). |
 | Anime details | `/api/v1/anime/:id`, `/api/v1/anime/:id/characters`, `/api/v1/anime/:id/episodes` | `GET`; AniList details and characters. The episodes route returns AniList-listed streaming episode links where available, not a complete episode catalog or hosted media. |
-| YouTube inspection | `/api/v1/youtube/inspect?url=...` | `GET`; retained existing URL validation and oEmbed metadata lookup. Media download is not implemented by this inspection route. |
+| Auto-reply | `/api/v1/auto-reply/reply` | `POST`; separate, stateless AI response module for opted-in WhatsApp private chats. |
+| YouTube search and resolution | `/api/v1/youtube/search?q=...`, `/api/v1/youtube/download?url=...&format=audio\|video` | `GET`; server-side search and provider resolution return normalized metadata and a short-lived DFS media path. |
+| YouTube media relay | `/api/v1/youtube/media/:token` | `GET`; authenticated, expiring media route relays bounded audio/video bytes through DFS. The bot does not fetch provider CDN URLs. |
+| YouTube inspection | `/api/v1/youtube/inspect?url=...` | `GET`; retained URL validation and oEmbed metadata lookup. |
+| Downloaders | `/api/v1/downloaders/:platform/resolve?url=...`, `/api/v1/downloaders/direct/resolve?url=...`, `/api/v1/downloaders/media/:token` | `GET`; authenticated resolution and short-lived bounded relay for TikTok, Instagram, Facebook, X, Pinterest, Reddit and public HTTPS media. `:platform=youtube` delegates to the existing YouTube resolver and relay. |
+| APK search | `/api/v1/apk/search?q=...&limit=5` | `GET`; Aptoide app search normalized by the DFS backend. |
 | Text tools | `/api/v1/tools/summarize`, `/translate`, `/rewrite`, `/grammar`, `/classify` | `POST`; JSON `{ "text": "..." }`; translation needs `targetLanguage`, rewriting may include `style`, and classification needs a finite `labels` list. These use Hugging Face. |
 | Text utilities | `/api/v1/tools/extract`, `/api/v1/tools/stats` | `POST`; extract `urls`, `emails`, `hashtags` or `mentions`; calculate character, word, line and sentence counts. |
 | Movie Box | `/api/v1/movies` | `GET`; backward-compatible movie search/details plus TV search/details, popular and trending. See examples below. |
 | Public status page | `/premium` | RedDragon-branded page populated from the same module status registry. |
 
-All JSON AI and text-tool requests use `{ "success": true, ... }` on success and structured `{ "success": false, "error": { "code", "message" } }` responses on failure. AI, generated-image and text-tool endpoints require `Authorization: Bearer $AI_API_KEY`. Public catalog/search routes have rate limits. The Hugging Face token is never accepted from a client request.
+All AI and text-tool requests use `{ "success": true, ... }` on success and structured `{ "success": false, "error": { "code", "message" } }` responses on failure. AI, generated-image, text-tool and default Google image-search endpoints require `Authorization: Bearer $AI_API_KEY` or the configured bot key. Downloader endpoints fail closed unless `DFS_BOT_API_KEY` is configured and supplied. The Hugging Face and Google CSE credentials are never accepted from a client request.
 
 ## Example requests
 
@@ -45,20 +50,24 @@ curl "$API_BASE/api/v1/tools/translate" \
   -H 'Content-Type: application/json' \
   -d '{"text":"Welcome to RedDragon RSA.","targetLanguage":"isiZulu"}'
 
-curl "$API_BASE/api/v1/images/search?q=African%20wildlife&limit=5"
+curl "$API_BASE/api/v1/images/search?q=African%20wildlife&limit=5" \
+  -H "Authorization: Bearer $AI_API_KEY"
+curl "$API_BASE/api/v1/images/search?q=African%20wildlife&source=commons&limit=5"
 curl "$API_BASE/api/v1/anime/search?q=One%20Piece&limit=5"
 curl "$API_BASE/api/v1/anime/popular?limit=5"
 curl "$API_BASE/api/v1/anime/123/characters?limit=10"
 curl "$API_BASE/api/v1/anime/123/episodes"
 curl "$API_BASE/api/v1/movies?action=popular&type=tv&page=1"
 curl "$API_BASE/api/v1/movies?action=trending&type=movie&period=week"
+curl "$API_BASE/api/v1/downloaders/tiktok/resolve?url=https%3A%2F%2Fwww.tiktok.com%2F%40creator%2Fvideo%2F123456789" \
+  -H "Authorization: Bearer $DFS_BOT_API_KEY"
 ```
 
-For vision, send `multipart/form-data` to `/api/v1/ai/vision` with fields `image` and optional `prompt`. For generated images, send an authenticated JSON request to `/api/v1/images/generate`; save the raw response body as an image. Commons search includes a source page, creator and license for each returned image. Preserve that attribution when displaying or republishing Commons material.
+For vision, send `multipart/form-data` to `/api/v1/ai/vision` with fields `image` and optional `prompt`. For generated images, send an authenticated JSON request to `/api/v1/images/generate`; save the raw response body as an image. Google image search needs an existing Custom Search JSON API account. Google results have unknown licensing unless the source page says otherwise; verify rights before display or reuse. Commons search includes a source page, creator and license when supplied. Preserve Commons attribution when displaying or republishing that material.
 
 ## Backend environment
 
-Copy `.env.example` to a private `.env` for Termux testing. In Pterodactyl, set these in the server's private environment panel. Make a fine-grained Hugging Face token with Inference Providers permission. Generate a separate long random `AI_API_KEY`, for example with `openssl rand -hex 32`, and share it only with trusted server-side callers. Set `PORT=6988` only if Pterodactyl does not inject its assigned value.
+Copy `.env.example` to a private `.env` for Termux testing. In Pterodactyl, set these in the server's private environment panel. Make a fine-grained Hugging Face token with Inference Providers permission. Generate a long random `AI_API_KEY` and `DFS_BOT_API_KEY`, for example with `openssl rand -hex 32`, and share them only with trusted server-side callers. Downloader APIs require `DFS_BOT_API_KEY`; AI and text routes accept it or `AI_API_KEY`. Google Images requires `GOOGLE_CSE_API_KEY` and `GOOGLE_CSE_ID` from an eligible existing Google Custom Search JSON API account. Set `PORT=6988` only if Pterodactyl does not inject its assigned value.
 
 The default model/provider mappings were checked against the Hugging Face Hub on 13 December 2026 without running inference: `Qwen/Qwen3-30B-A3B-Instruct-2507` had Nebius live; `google/gemma-3-4b-it` had DeepInfra and Parasail live; `black-forest-labs/FLUX.1-schnell` had fal-ai and Wavespeed live, while DeepInfra reported an error; `intfloat/multilingual-e5-large-instruct` had DeepInfra and hf-inference live. Gemma and FLUX are gated on Hugging Face and may require accepting model terms. Provider mappings, model access and prices can change. Check current Hub mappings before deployment and verify any paid inference with a small authenticated call.
 
@@ -66,13 +75,15 @@ Hugging Face Inference Providers are metered. The integration plan in the previo
 
 ## Provider notes and status meanings
 
-Anime uses the public AniList GraphQL API; its episode route only exposes streaming links listed by AniList and may return no results. Images are searched through Wikimedia Commons. These are external public services with their own availability and usage rules. The Movie Box uses the existing TMDB bearer-token integration. TMDB `popular` and `trending` results are provider popularity/ranking signals, not verified audience view counts; the API does not label them “most watched.”
+Anime uses the public AniList GraphQL API; its episode route only exposes streaming links listed by AniList and may return no results. Google image search uses Google's Custom Search JSON API and requires backend caller authentication. Google closed that API to new customers and schedules its discontinuation for 1 January 2027. An eligible existing customer needs an API key and Programmable Search Engine ID. With valid caller authentication but no eligible Google credentials, default image search returns `GOOGLE_IMAGE_NOT_CONFIGURED`; Commons remains explicitly available as `source=commons`. See [Google's API overview](https://developers.google.com/custom-search/v1/overview). The Movie Box uses the existing TMDB bearer-token integration. TMDB `popular` and `trending` results are provider popularity/ranking signals, not verified audience view counts; the API does not label them “most watched.”
 
-`/api/v1/modules` and `/premium/api/dashboard` probe AniList GraphQL, Wikimedia Commons and—when configured—TMDB. The checks are cached for one minute and do not call paid Hugging Face inference. `active` means that the relevant live provider probe passed. `configured_unverified` means required settings exist but no inference/endpoint test has been run. `partial` means some features are available but another feature needs configuration. `requires_config`, `provider_error` and `unavailable` are reported directly. Never use the Hugging Face token as a dashboard status probe.
+`/api/v1/modules` and `/premium/api/dashboard` check AniList GraphQL, YouTube search response markers, Aptoide search, Wikimedia Commons compatibility, and TMDB movie search when a token exists. Results are cached for five minutes. Google CSE is not probed because its requests consume quota and may incur cost. Hugging Face inference is not probed. `active` means a live provider endpoint probe returned a valid response; fixture tests do not produce `active`. `configured_unverified` means credentials or routes exist but the relevant endpoint has not passed a live test. `partial` means some local tools exist while AI features need configuration. `requires_config`, `provider_error` and `unavailable` are reported directly.
 
-Provider references: [AniList API documentation](https://anilist.gitbook.io/anilist-apiv2-docs/), [AniList GraphQL endpoint](https://graphql.anilist.co/), [Wikimedia Commons API search](https://www.mediawiki.org/wiki/API:Search), [Wikimedia Commons image info](https://www.mediawiki.org/wiki/API:Imageinfo), and [TMDB API getting started](https://developer.themoviedb.org/docs/getting-started). Model/provider metadata was checked against the [Hugging Face Hub model API](https://huggingface.co/docs/hub/api) on 13 December 2026; the repository records model IDs and observed provider mappings above but does not treat metadata as a guarantee of availability or price.
+The live smoke run on 13 December 2026 returned successful search responses from YouTube, AniList and Aptoide. Their module states were `active` after those endpoint checks. Google returned `requires_config`; `GOOGLE_CSE_API_KEY` and `GOOGLE_CSE_ID` were absent. Downloader tests passed with fixtures, but live downloader resolution was not attempted; its state remains `requires_config` until `DFS_BOT_API_KEY` is configured. AI and auto-reply inference were not run because `HF_TOKEN` and API credentials were absent. Movie routes were fixture-tested; live TMDB access was blocked by the absent `TMDB_API_READ_ACCESS_TOKEN`. The test suite uses mocked providers for deterministic success/error coverage and is not evidence of provider availability. See [`docs/COMPLETION-REPORT.md`](docs/COMPLETION-REPORT.md) for detailed results and remaining blockers.
 
-The current `main` branch does not contain `api/v1/youtube.js` or `api/v1/apk.js`, although `server.js` previously required them. Startup now continues without those missing modules. The existing `api/v1/download/inspect.js` is mounted at `/api/v1/youtube/inspect`; the rest of the YouTube router and the APK/Aptoide route return 503 and are reported as partial or unavailable. No APKCombo code was added or restored, and no Aptoide migration files were present on this branch. Restore or merge the separately maintained YouTube and Aptoide module changes before those modules can be reported as active. This repository also has no Vercel frontend project; the `/premium` dashboard shipped here is served by this backend. A separate Vercel frontend should call a same-origin/server-side proxy that stores `AI_API_KEY` in Vercel's server environment and forwards requests to Pterodactyl. Browser code must never receive either secret.
+Provider references: [AniList API documentation](https://anilist.gitbook.io/anilist-apiv2-docs/), [AniList GraphQL endpoint](https://graphql.anilist.co/), [Google Custom Search JSON API overview](https://developers.google.com/custom-search/v1/overview), [Wikimedia Commons API search](https://www.mediawiki.org/wiki/API:Search), [Wikimedia Commons image info](https://www.mediawiki.org/wiki/API:Imageinfo), and [TMDB API getting started](https://developer.themoviedb.org/docs/getting-started). Model/provider metadata was checked against the [Hugging Face Hub model API](https://huggingface.co/docs/hub/api) on 13 December 2026; the repository records model IDs and observed provider mappings above but does not treat metadata as a guarantee of availability or price.
+
+The downloader routes live in the backend and do not alter the existing bot plugin providers. The bot's social commands still need migration to call DFS before they can be described as DFS-connected. This repository has no Vercel frontend project; `/premium` is served by this backend. A separate Vercel frontend should call a same-origin/server-side proxy that stores API credentials only in server-side environment variables. Browser code must never receive any backend secret.
 
 ## Install, test and run
 
@@ -85,4 +96,4 @@ npm test
 npm start
 ```
 
-The server keeps the existing `PORT` selection and defaults to `6988`. It does not change or replace the missing YouTube/APK implementation. Deploy the API on the Pterodactyl Node server. Deploy the frontend separately on Vercel; do not deploy a public Hugging Face token or `AI_API_KEY` to client-side environment variables.
+The server keeps the existing `PORT` selection and defaults to `6988`. For the WhatsApp bot connection, set `DFS_API_BASE_URL` and `DFS_API_KEY` on the bot host, and set the matching `DFS_BOT_API_KEY` on this API server. Keep `HF_TOKEN`, `AI_API_KEY`, and `TMDB_API_READ_ACCESS_TOKEN` only on the backend. The bot remains on port `1312`; no port change is required. Deploy the frontend separately on Vercel and do not expose backend credentials to browser code.

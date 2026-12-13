@@ -64,7 +64,11 @@ function upload(pathname, mimeType, bytes) {
 const auth = { authorization: 'Bearer test-key-for-tests-only' };
 
 test.before(async () => {
+  process.env.NODE_ENV = 'test';
   process.env.AI_API_KEY = 'test-key-for-tests-only';
+  delete process.env.DFS_BOT_API_KEY;
+  delete process.env.GOOGLE_CSE_API_KEY;
+  delete process.env.GOOGLE_CSE_ID;
   delete process.env.HF_TOKEN;
   delete process.env.TMDB_API_READ_ACCESS_TOKEN;
   process.env.PORT = '6988';
@@ -102,12 +106,12 @@ test('server health and module status expose truthful states', async () => {
   const result = await request('GET', '/api/v1/modules');
   assert.equal(result.status, 200);
   assert.equal(result.body.modules.find((m) => m.name === 'AI').status, 'requires_config');
-  assert.equal(result.body.modules.find((m) => m.name === 'Anime').status, 'active');
-  assert.equal(result.body.modules.find((m) => m.name === 'YouTube').status, 'partial');
-  assert.equal(result.body.modules.find((m) => m.name === 'APK').status, 'unavailable');
+  assert.equal(result.body.modules.find((m) => m.name === 'Anime').status, 'configured_unverified');
+  assert.equal(result.body.modules.find((m) => m.name === 'YouTube').status, 'configured_unverified');
+  assert.equal(result.body.modules.find((m) => m.name === 'APK').status, 'configured_unverified');
   const dashboard = await request('GET', '/premium/api/dashboard');
   assert.equal(dashboard.status, 200);
-  assert.equal(dashboard.body.modules.find((m) => m.name === 'Anime').status, 'active');
+  assert.equal(dashboard.body.modules.find((m) => m.name === 'Anime').status, 'configured_unverified');
   assert.equal(JSON.stringify(dashboard.body).includes('test-key-for-tests-only'), false);
 });
 
@@ -157,10 +161,10 @@ test('text utilities work and enforce input validation', async () => {
   assert.equal(badLabels.status, 400);
 });
 
-test('Wikimedia image search validates queries and returns sourced data', async () => {
-  const invalid = await request('GET', '/api/v1/images/search?q=x');
+test('Commons image search validates queries and returns sourced data', async () => {
+  const invalid = await request('GET', '/api/v1/images/search?q=x&source=commons');
   assert.equal(invalid.status, 400);
-  const result = await request('GET', '/api/v1/images/search?q=red%20dragon');
+  const result = await request('GET', '/api/v1/images/search?q=red%20dragon&source=commons');
   assert.equal(result.status, 200);
   assert.equal(result.body.source, 'Wikimedia Commons');
   assert.equal(result.body.attributionRequired, true);
@@ -168,6 +172,12 @@ test('Wikimedia image search validates queries and returns sourced data', async 
   assert.equal(invalidId.status, 400);
   const missingImage = await request('GET', '/api/v1/images/123456789');
   assert.equal(missingImage.status, 404);
+});
+
+test('Google image search fails with a clear missing-CSE status and does not switch sources', async () => {
+  const result = await request('GET', '/api/v1/images/search?q=red%20dragon', undefined, auth);
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error.code, 'GOOGLE_IMAGE_NOT_CONFIGURED');
 });
 
 test('AniList anime search and detail subroutes return provider data and reject invalid IDs', async () => {
@@ -234,7 +244,7 @@ test('upstream provider failures return safe, non-secret errors', async () => {
   failingHosts.delete('graphql.anilist.co');
 
   failingHosts.add('commons.wikimedia.org');
-  const imageFailure = await request('GET', '/api/v1/images/search?q=dragon');
+  const imageFailure = await request('GET', '/api/v1/images/search?q=dragon&source=commons');
   assert.equal(imageFailure.status, 502);
   assert.equal(imageFailure.body.error.code, 'IMAGE_SEARCH_FAILED');
   failingHosts.delete('commons.wikimedia.org');
