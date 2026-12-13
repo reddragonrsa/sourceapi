@@ -25,7 +25,7 @@ function originAllowed(origin) {
 }
 app.set('trust proxy', 1);
 app.use(helmet());
-app.use(cors({ origin(origin, callback) { callback(null, originAllowed(origin) ? origin || '*' : false); }, credentials: false, methods: ['GET', 'POST', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'Accept'] }));
+app.use(cors({ origin(origin, callback) { callback(null, originAllowed(origin) ? origin || '*' : false); }, credentials: false, methods: ['GET', 'POST', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-File-Name', 'X-File-Mime'] }));
 app.use(express.json({ limit: '1mb' }));
 app.use('/api/', rateLimit({ windowMs: 60_000, limit: 90, standardHeaders: 'draft-7', legacyHeaders: false }));
 
@@ -40,17 +40,12 @@ app.use('/api/v1/bot', require('./api/v1/bot'));
 app.use('/api/v1/tools', require('./api/v1/tools'));
 app.get('/api/v1/movies', require('./api/v1/movies'));
 
-const apkPath = path.join(__dirname, 'api/v1/apk.js');
-if (fs.existsSync(apkPath)) app.use('/api/v1/apk', require(apkPath));
-else console.warn('APK router source is not present; preserving the APK migration and reporting it unavailable.');
-
 const youtubePath = path.join(__dirname, 'api/v1/youtube.js');
 if (fs.existsSync(youtubePath)) app.use('/api/v1/youtube', require(youtubePath));
 else {
   const inspect = require('./api/v1/download/inspect');
   app.get('/api/v1/youtube', (req, res) => inspect(req, res));
   app.get('/api/v1/download/inspect', (req, res) => inspect(req, res));
-  console.warn('YouTube downloader source is not present; metadata inspection is available, media downloads are not.');
 }
 
 // Private owner dashboard. Keep this before the generic 404 handler.

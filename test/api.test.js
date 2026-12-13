@@ -33,8 +33,15 @@ test('local API HTTP contracts', async t => {
     assert.equal(data.port, 6988);
     const modules = await (await get('/api/v1/modules')).json();
     assert.equal(modules.success, true);
-    assert.ok(modules.modules.some(item => item.name === 'APK' && item.status === 'not_installed'));
-    assert.ok(modules.modules.some(item => item.name === 'YouTube' && item.status === 'inspection_only'));
+    assert.equal(modules.modules.some(item => item.name === 'APK'), false);
+    const youtube = modules.modules.find(item => item.name === 'YouTube');
+    assert.equal(youtube.status, 'inspection_only');
+    assert.equal(youtube.endpoint, '/api/v1/youtube');
+    assert.equal(youtube.features.mediaDownload, false);
+    const downloaders = modules.modules.find(item => item.name === 'Downloaders');
+    assert.equal(downloaders.features.mediaDownload, false);
+    assert.equal(downloaders.verification, 'not_checked_by_registry');
+    assert.equal(modules.modules.some(item => item.status === 'active'), false);
   });
 
   await t.test('provider-dependent APIs report missing credentials without leaking secrets', async () => {
@@ -105,10 +112,24 @@ test('local API HTTP contracts', async t => {
     assert.equal((await get('/api/v1/anime/search?q=x')).status, 400);
     assert.equal((await get('/api/v1/images/search?q=x')).status, 400);
     assert.equal((await get('/api/v1/youtube?url=https%3A%2F%2Fexample.com')).status, 400);
+    const apk = await get('/api/v1/apk/search?q=Firefox');
+    assert.equal(apk.status, 404);
+    assert.equal((await apk.json()).error, 'Endpoint not found');
     const missing = await get('/does-not-exist');
     assert.equal(missing.status, 404);
     assert.match(missing.headers.get('content-type'), /application\/json/);
     const cors = await originalFetch(base + '/api/health', { headers: { Origin: 'https://sourceapi-git-feature-preview.vercel.app' } });
     assert.equal(cors.headers.get('access-control-allow-origin'), 'https://sourceapi-git-feature-preview.vercel.app');
+    const uploadPreflight = await originalFetch(base + '/api/v1/bot/upload', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://sourceapi-git-feature-preview.vercel.app',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'authorization,content-type,x-file-name,x-file-mime'
+      }
+    });
+    assert.equal(uploadPreflight.status, 204);
+    assert.match(uploadPreflight.headers.get('access-control-allow-headers'), /x-file-name/i);
+    assert.match(uploadPreflight.headers.get('access-control-allow-headers'), /x-file-mime/i);
   });
 });
