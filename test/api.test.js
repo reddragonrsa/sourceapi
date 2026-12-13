@@ -1,0 +1,73 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const { test } = require('node:test');
+
+process.env.CORS_ORIGIN = 'https://sourceapi-lemon.vercel.app,https://*.vercel.app';
+delete process.env.HF_TOKEN;
+delete process.env.HUGGINGFACEHUB_API_TOKEN;
+delete process.env.HF_CHAT_MODEL;
+delete process.env.HF_IMAGE_ENDPOINT_URL;
+delete process.env.TMDB_API_READ_ACCESS_TOKEN;
+const app = require('../server');
+// dotenv may populate local variables when present; these tests verify unconfigured states.
+delete process.env.HF_TOKEN;
+delete process.env.HUGGINGFACEHUB_API_TOKEN;
+delete process.env.HF_CHAT_MODEL;
+delete process.env.HF_IMAGE_ENDPOINT_URL;
+delete process.env.TMDB_API_READ_ACCESS_TOKEN;
+
+test('local API HTTP contracts', async t => {
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const get = path => fetch(base + path);
+
+  await t.test('health and module registry report actual local configuration', async () => {
+    const response = await get('/api/health');
+    const data = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(data.success, true);
+    assert.equal(data.port, 6988);
+    const modules = await (await get('/api/v1/modules')).json();
+    assert.equal(modules.success, true);
+    assert.ok(modules.modules.some(item => item.name === 'APK' && item.status === 'not_installed'));
+    assert.ok(modules.modules.some(item => item.name === 'YouTube' && item.status === 'inspection_only'));
+  });
+
+  await t.test('provider-dependent APIs report missing credentials without leaking secrets', async () => {
+    const ai = await get('/api/v1/ai/chat?q=hello');
+    assert.equal(ai.status, 503);
+    assert.equal((await ai.json()).code, 'AI_NOT_CONFIGURED');
+    const movies = await get('/api/v1/movies?action=popular');
+    assert.equal(movies.status, 503);
+    assert.equal((await movies.json()).code, 'MOVIE_API_NOT_CONFIGURED');
+    const images = await fetch(base + '/api/v1/images/generate', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'sunset over mountains' })
+    });
+    assert.equal(images.status, 503);
+    assert.equal((await images.json()).code, 'IMAGE_GENERATION_NOT_CONFIGURED');
+  });
+
+  await t.test('local utilities return text JSON and a real PNG QR response', async () => {
+    const styled = await get('/api/v1/tools/styletext?text=Hello%20World&style=reverse');
+    assert.equal(styled.status, 200);
+    assert.equal((await styled.json()).output, 'dlroW olleH');
+    const qr = await get('/api/v1/tools/qr?text=https%3A%2F%2Fexample.com');
+    assert.equal(qr.status, 200);
+    assert.match(qr.headers.get('content-type'), /image\/png/);
+    assert.ok((await qr.arrayBuffer()).byteLength > 100);
+  });
+
+  await t.test('validation, JSON not-found behavior, and allowed Vercel CORS work', async () => {
+    assert.equal((await get('/api/v1/anime/search?q=x')).status, 400);
+    assert.equal((await get('/api/v1/images/search?q=x')).status, 400);
+    assert.equal((await get('/api/v1/youtube?url=https%3A%2F%2Fexample.com')).status, 400);
+    const missing = await get('/does-not-exist');
+    assert.equal(missing.status, 404);
+    assert.match(missing.headers.get('content-type'), /application\/json/);
+    const cors = await fetch(base + '/api/health', { headers: { Origin: 'https://sourceapi-git-feature-preview.vercel.app' } });
+    assert.equal(cors.headers.get('access-control-allow-origin'), 'https://sourceapi-git-feature-preview.vercel.app');
+  });
+});

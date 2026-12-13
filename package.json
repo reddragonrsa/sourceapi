@@ -1,17 +1,17 @@
 {
   "name": "dfs-api-server",
   "version": "1.0.0",
-  "description": "DFS API serverless backend",
-  "main": "index.js",
+  "description": "RedDragon RSA Node.js API server for Pterodactyl on port 6988",
+  "main": "server.js",
   "scripts": {
-    "test": "node --check server.js && node --check api/index.js && node --check api/v1/modules.js && node --check api/v1/movies.js",
+    "test": "node --check server.js && node --check api/v1/ai.js && node --check api/v1/anime.js && node --check api/v1/images.js && node --check api/v1/tools.js && node --check api/v1/module-status.js && node --check api/v1/modules.js && node --check api/v1/movies.js && node --check api/v1/download/inspect.js && node --test test/*.test.js",
     "start": "node server.js",
     "dev": "node --watch server.js"
   },
   "keywords": [
     "dfs",
     "api",
-    "vercel"
+    "pterodactyl"
   ],
   "author": "DFS API Tech",
   "license": "MIT",
@@ -21,6 +21,7 @@
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
-    "helmet": "^8.3.0"
+    "helmet": "^8.3.0",
+    "qrcode": "^1.5.4"
   }
 }
