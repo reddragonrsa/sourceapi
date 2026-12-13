@@ -96,6 +96,14 @@ Provider references: [AniList API documentation](https://anilist.gitbook.io/anil
 
 The downloader routes live in the backend. The current bot integration routes its social downloaders and `.download` command through DFS and preserves the existing command aliases/menu category; provider outcomes still require live verification. This repository has no Vercel frontend project; `/premium` is served by this backend. A separate Vercel frontend should call a same-origin/server-side proxy that stores API credentials only in server-side environment variables. Browser code must never receive any backend secret.
 
+## Deployment modes
+
+For a conventional Node.js host, run `npm ci` and `npm start`. `server.js` listens on the platform-provided `PORT`, falling back to `6988`, and binds to `0.0.0.0`. The listening server starts only when `server.js` is executed directly; importing it does not open a port. The same Express application is exported by both `server.js` and `api/index.js`, so health, docs and API routes cannot drift into separate status-only handlers.
+
+For a Vercel deployment of this backend repository, Vercel's Express integration can detect the root `server.js` application and route requests through the Express app as a Function. In that deployment mode the public address is the Vercel HTTPS domain, not a fixed public IP and port `6988`; Vercel controls the function runtime port. If the requirement is specifically a Node server listening on port `6988`, deploy this backend to the existing Node/Pterodactyl host instead and let the Vercel frontend call that backend origin.
+
+For a separate Vercel frontend plus Node backend, set the frontend's non-secret API base URL to the backend's HTTPS origin and set backend `PUBLIC_API_BASE_URL` to that same origin. Configure `CORS_ORIGIN` with the exact Vercel frontend origin(s), comma-separated if needed. If the frontend uses a server-side proxy, store `DFS_BOT_API_KEY` and other provider secrets only in that Vercel project's server-side environment; do not put them in client-visible `NEXT_PUBLIC_*` settings. No frontend repository or deployed frontend URL is included here, so its specific environment-variable name and route contract must be confirmed against that source.
+
 ## Install, test and run
 
 Use Node.js 18.18 or later. On the Pterodactyl server or Termux:
