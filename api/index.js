@@ -10,7 +10,12 @@ module.exports = (req, res) => {
     message: 'DFS API backend is running',
     endpoints: {
       modules: '/api/v1/modules',
-      movies: '/api/v1/movies'
+      ai: '/api/v1/ai',
+      images: '/api/v1/images',
+      anime: '/api/v1/anime',
+      textTools: '/api/v1/tools',
+      movies: '/api/v1/movies',
+      dashboard: '/premium'
     }
   });
 };

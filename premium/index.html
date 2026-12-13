@@ -17,12 +17,10 @@ header{text-align:center;padding:30px 0 24px}h1{font-size:clamp(30px,7vw,52px);m
 </style></head>
 <body><main>
 <header><div class="brand">REDDRAGON RSA · PUBLIC ACCESS</div><h1>Premium dashboard</h1><p class="sub">Public service status and API information.</p><div class="statusline"><span class="dot"></span><span id="overall">CHECKING API STATUS</span></div></header>
-<section class="cards">
-<article class="card"><span class="status" id="movieStatus">CHECKING</span><b>🎬 Movies API</b><p>Movie search and details service configuration.</p></article>
-<article class="card"><span class="status" id="youtubeStatus">CHECKING</span><b>▶ YouTube API</b><p>YouTube service configuration and availability.</p></article>
-<article class="card"><span class="status">SERVER-SIDE ONLY</span><b>🔐 API credentials</b><p>Secret values remain on the backend and are never exposed in this public page.</p></article>
-<article class="card"><span class="status">PUBLIC STATUS</span><b>⚙ Service information</b><p>Dashboard status is available without an account or password.</p></article>
+<section class="cards" id="moduleCards" aria-live="polite">
+<article class="card"><span class="status">CHECKING</span><b>API modules</b><p>Loading provider and configuration status.</p></article>
 </section>
+<p class="foot">Statuses distinguish live provider checks from configuration-only readiness. Secret values are never shown.</p>
 <p class="foot">RedDragon RSA · Public dashboard · Backend port 6988</p>
 </main>
 <script>
@@ -32,13 +30,24 @@ async function loadStatus(){
   const response=await fetch('/premium/api/dashboard',{headers:{Accept:'application/json'},cache:'no-store'});
   const data=await response.json();
   if(!response.ok||!data.success)throw new Error('API unavailable');
-  document.getElementById('movieStatus').textContent=data.services.movies?'CONFIGURED':'NEEDS SERVER CONFIG';
-  document.getElementById('youtubeStatus').textContent=data.services.youtube?'CONFIGURED':'NEEDS SERVER CONFIG';
-  overall.textContent='API ONLINE · PUBLIC ACCESS';
+  const container=document.getElementById('moduleCards');
+  container.replaceChildren(...(data.modules||[]).map(module=>{
+   const card=document.createElement('article');card.className='card';
+   const status=document.createElement('span');status.className='status';status.textContent=String(module.status||'unknown').replaceAll('_',' ').toUpperCase();
+   const title=document.createElement('b');title.textContent=module.name;
+   const description=document.createElement('p');description.textContent=module.description||module.endpoint;
+   card.append(status,title,description);return card;
+  }));
+  const active=(data.modules||[]).filter(module=>module.status==='active').length;
+  overall.textContent=`${active} MODULE${active===1?'':'S'} VERIFIED · ${data.total||0} TOTAL`;
  }catch(error){
   overall.textContent='STATUS TEMPORARILY UNAVAILABLE';
-  document.getElementById('movieStatus').textContent='UNKNOWN';
-  document.getElementById('youtubeStatus').textContent='UNKNOWN';
+  const container=document.getElementById('moduleCards');
+  container.replaceChildren();
+  const card=document.createElement('article');card.className='card';
+  const title=document.createElement('b');title.textContent='Status unavailable';
+  const description=document.createElement('p');description.textContent='The module status endpoint could not be reached.';
+  card.append(title,description);container.append(card);
  }
 }
 loadStatus();
