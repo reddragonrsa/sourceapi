@@ -47,7 +47,7 @@ function mapApp(item) {
 
 function packageName(value) {
   const valueClean = String(value || '').trim();
-  if (!/^[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+$/.test(valueClean)) {
+  if (!/^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(valueClean)) {
     throw new Error('Provide a valid Android package name, e.g. com.whatsapp.');
   }
   return valueClean;
@@ -119,7 +119,7 @@ router.get('/download', async (req, res) => {
       redirect: 'follow'
     });
     const finalUrl = new URL(response.url || parsed.href);
-    if (finalUrl.protocol !== 'https:' || !/(^|\\.)aptoide\\.com$|(^|\\.)aptoide\\.net$/i.test(finalUrl.hostname)) {
+    if (finalUrl.protocol !== 'https:' || !/(^|\.)aptoide\.com$|(^|\.)aptoide\.net$/i.test(finalUrl.hostname)) {
       response.body?.cancel();
       return res.status(502).json({ success: false, error: 'Aptoide download redirected to an untrusted host.' });
     }
