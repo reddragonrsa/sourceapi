@@ -8,7 +8,7 @@ const REQUEST_TIMEOUT = 20000;
 const MAX_APK_BYTES = 200 * 1024 * 1024;
 
 function clean(value, max = 180) {
-  return String(value ?? '').replace(/[\\r\\n]+/g, ' ').trim().slice(0, max);
+  return String(value ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max);
 }
 
 function aptoideApp(root) {
