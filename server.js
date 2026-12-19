@@ -3,6 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const crypto = require('crypto');
 const youtubeRouter = require('./api/v1/youtube');
 const apkRouter = require('./api/v1/apk');
 const premiumRouter = require('./premium');
@@ -22,6 +23,20 @@ app.use('/api/', rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false
 }));
+
+// Optional bearer auth. Leave DFS_BOT_API_KEY unset for public API routes.
+app.use('/api/', (req, res, next) => {
+  const expected = String(process.env.DFS_BOT_API_KEY || '');
+  if (!expected) return next();
+  const header = String(req.headers.authorization || '');
+  const supplied = header.startsWith('Bearer ') ? header.slice(7) : '';
+  const expectedBuffer = Buffer.from(expected);
+  const suppliedBuffer = Buffer.from(supplied);
+  if (expectedBuffer.length !== suppliedBuffer.length || !crypto.timingSafeEqual(expectedBuffer, suppliedBuffer)) {
+    return res.status(401).json({ success: false, error: 'Missing or invalid DFS API bearer token.' });
+  }
+  next();
+});
 
 app.get('/api', (_req, res) => {
   res.json({
