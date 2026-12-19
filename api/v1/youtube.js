@@ -13,7 +13,7 @@ const INFO_TIMEOUT = 45000;
 const DOWNLOAD_TIMEOUT = 15 * 60 * 1000;
 
 function clean(value, max = 200) {
-  return String(value ?? '').replace(/[\\r\\n]+/g, ' ').trim().slice(0, max);
+  return String(value ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, max);
 }
 
 function validateUrl(value) {
@@ -104,8 +104,8 @@ router.get('/', async (req, res) => {
     args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0');
   } else {
     const format = quality === 'best'
-      ? 'best[ext=mp4]/best'
-      : 'best[height<=' + quality + '][ext=mp4]/best[height<=' + quality + ']';
+      ? 'bestvideo+bestaudio/best'
+      : 'bestvideo[height<=' + quality + ']+bestaudio/best[height<=' + quality + ']';
     args.push('-f', format, '--merge-output-format', 'mp4');
   }
   args.push(url);
